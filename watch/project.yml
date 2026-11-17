@@ -1,0 +1,86 @@
+name: CXNotesWatch
+options:
+  deploymentTarget:
+    iOS: '18.2'
+    watchOS: '10.0'
+settings:
+  base:
+    DEVELOPMENT_TEAM: CCYV5HQZCM
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: '5.0'
+    MARKETING_VERSION: '0.1'
+    CURRENT_PROJECT_VERSION: '1'
+targets:
+  CXNotesPhone:
+    type: application
+    platform: iOS
+    sources: [Phone, Core]
+    dependencies:
+      - target: CXNotesWatch
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.cxventures.cxnoteswatch
+        TARGETED_DEVICE_FAMILY: '1'
+    info:
+      path: Phone/Info.plist
+      properties:
+        CFBundleDisplayName: CXNotes
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+  CXNotesWatch:
+    type: application
+    platform: watchOS
+    sources: [Watch, Core]
+    dependencies:
+      - target: CXNotesRecord
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.cxventures.cxnoteswatch.watchkitapp
+        SKIP_INSTALL: YES
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleDisplayName: CXNotes
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: io.cxventures.cxnoteswatch
+        WKRunsIndependentlyOfCompanionApp: true
+        UIBackgroundModes: [audio]
+        NSMicrophoneUsageDescription: CXNotes records conversations when you tap Record. Audio is saved on your watch and sent to your own Mac through your iPhone.
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [cxnoteswatch]
+  CXNotesRecord:
+    type: app-extension
+    platform: watchOS
+    sources: [Complication]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.cxventures.cxnoteswatch.watchkitapp.record
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Complication/Info.plist
+      properties:
+        CFBundleDisplayName: Record
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  CXNotesPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: CXNotesPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.cxventures.cxnoteswatch.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  CXNotesPhone:
+    build:
+      targets:
+        CXNotesPhone: all
+    test:
+      targets: [CXNotesPhoneUITests]
+  CXNotesWatch:
+    build:
+      targets:
+        CXNotesWatch: all

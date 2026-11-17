@@ -12,6 +12,7 @@
     "build": "electron-builder",
     "postinstall": "electron-builder install-app-deps",
     "summaryonly": "node summarise-only.js",
+    "watch:receiver": "node scripts/watch-receiver.js",
     "mcp": "node mcp/server.js",
     "mcp:check": "node mcp/check.js",
     "lint:british": "node scripts/check-british-english.js",

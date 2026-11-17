@@ -1,0 +1,54 @@
+# Prototype verification — 16 November 2026
+
+## Passed
+
+- Full CXNotes Node suite: **896 tests, zero failures or skips**. Includes eight
+  receiver/processor tests for retry idempotency, content checks, bounded uploads,
+  restart recovery, staging cleanup, strict-local provider settings, and shutdown.
+- Shared Swift store suite: **4 tests, zero failures**. Relaunch persistence,
+  checksummed imports, duplicate receipt preserving upload state, conflicts,
+  interrupted capture state, and HTTPS endpoint validation.
+- Companion UI acceptance: **passed on iPhone 18 Pro and iPhone Duo simulators**.
+  Opens a saved offline recording, checks pending upload, returns to the inbox,
+  opens Settings, rejects a non-HTTPS receiver URL, and dismisses the sheet.
+  The Duo locator uses its native adaptive-toolbar BackButton; the ordinary
+  iPhone uses its native navigation bar. All assertions are preserved.
+- iOS design pre-flight passed. Companion inbox inspected in system light/dark
+  appearances and at XXXL text size.
+- Full generic and device-specific builds: **passed**, including the Watch app
+  and WidgetKit extension. Generic signing alone did not cover the target
+  devices; after explicit user approval, device-specific automatic signing
+  produced profiles verified to contain the actual Duo and Ultra 2 IDs. Deep
+  strict signature validation passed. Temporary laptop build jobs were unloaded.
+- The Ultra 2 is paired with both Macs. The mini reports a live connection,
+  watchOS 27.3, Developer Mode enabled and preparedness state 7. UI access became
+  available after unlocking the mini through Remote Desktop.
+- **Installed and launched on the physical Duo and Ultra 2**, confirmed by
+  devicectl installation and launch results.
+- **Real hardware end-to-end recording: passed.** The user stopped a 35.07-second
+  recording. Its 248,042-byte AAC file decodes to 35.157 seconds including encoder
+  padding. The Watch receipt says onPhone, the phone receipt says uploaded, and
+  the Mac job says complete. All three agree on SHA-256 and byte count.
+  Transcript, summary, and configured vault Inbox export all exist.
+- Earlier synthetic processing also passed: speech → AAC → ffmpeg WAV → local
+  Parakeet transcript → existing CXNotes summary provider. Vault export was
+  disabled for the synthetic exercise. Existing auto-provider order fell back
+  from an incompatible Codex CLI argument to Claude successfully.
+- Receiver is running on loopback **127.0.0.1:8931**, published only through
+  existing tailnet HTTPS Serve on port 8931. Both health endpoints return 200
+  with the expected service identity. Its port is exempted from dev-reaper.
+
+## Still required before relying on long conversations
+
+- A 30–60-minute recording with the wrist lowered and after returning to the
+  watch face. Measure playable duration, gaps, battery use and microphone quality.
+- Real phone/call interruptions, prolonged disconnection followed by delivery,
+  and abrupt process termination recovery. These have mechanical failure-path
+  coverage but not a full hardware acceptance sweep.
+- The receiver is a running prototype process, **not an auto-start service**.
+  It needs restarting after a Mac reboot. No permanent receiver LaunchAgent was
+  installed. The phone and Watch retain audio while the receiver is offline.
+- No Watch simulator runtime is installed. Short real-device capture and
+  transfer have been verified; long-duration and battery behaviour require hardware.
+
+No App Store/TestFlight publication or automatic agent actions were performed.
