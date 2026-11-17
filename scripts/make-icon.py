@@ -113,8 +113,14 @@ def draw_icon(size: int) -> Image.Image:
         gd.line([(0, y), (S, y)], fill=lerp(TILE_TOP, TILE_BOTTOM, t) + (255,))
     img.paste(grad, (0, 0), mask)
 
-    d = ImageDraw.Draw(img)
+    draw_recording_card(img, tile)
+    return img.resize((size, size), Image.LANCZOS)
 
+
+def draw_recording_card(img: Image.Image, tile: float) -> None:
+    """Shared recording mark for desktop, iPhone and Apple Watch icons."""
+    c = img.width / 2
+    d = ImageDraw.Draw(img)
     # ── card ──────────────────────────────────────────────────────────────
     cw = tile * CARD_W_FRAC
     ch = tile * CARD_H_FRAC
@@ -140,6 +146,16 @@ def draw_icon(size: int) -> Image.Image:
         by = y0 + (ch - bh) / 2
         d.rounded_rectangle((bx, by, bx + bw, by + bh), radius=bw / 2, fill=DETAIL)
 
+
+def draw_mobile_icon(size: int) -> Image.Image:
+    """Opaque, unmasked artwork; iOS/watchOS apply their own platform shapes."""
+    S = size * SS
+    img = Image.new("RGB", (S, S), TILE_BOTTOM)
+    d = ImageDraw.Draw(img)
+    for y in range(S):
+        d.line([(0, y), (S, y)], fill=lerp(TILE_TOP, TILE_BOTTOM, y / (S - 1)))
+    # The mark fits inside the Watch circle, with more presence at small sizes.
+    draw_recording_card(img, S * 0.94)
     return img.resize((size, size), Image.LANCZOS)
 
 

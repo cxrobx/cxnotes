@@ -58,3 +58,20 @@
   transfer have been verified; long-duration and battery behaviour require hardware.
 
 No App Store/TestFlight publication or automatic agent actions were performed.
+
+## Matching app icon update
+
+- iPhone and Watch AppIcon catalogs compile in the signed device build. Both
+  built bundles contain Assets.car and CFBundlePrimaryIcon naming AppIcon.
+- Both source images are opaque RGB, 1024×1024. The recording-card mark fits
+  the circular Watch crop and was inspected at launcher sizes. The desktop
+  icon generator still reproduces the committed desktop PNG byte-for-byte
+  after decoding to RGBA.
+- Swift views and recording/transfer logic are unchanged. An additional Duo
+  UI rerun was queued behind another session's long simulator run, then cancelled;
+  validation for this asset-only update uses the signed asset compilation and
+  rendered artwork rather than claiming a new UI-suite pass.
+- Installation of this icon update is pending: the mini's Watch connection
+  returned a Bluetooth rejection, and the laptop's connection timed out.
+  The previous recording-capable app remains installed. The user has been
+  asked to wake/unlock the Watch and confirm that no recording is active.
