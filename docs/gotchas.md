@@ -426,3 +426,28 @@ Validated on the real 09-25 session: offset 581.9 s against the hand fit's
 - **The daemon is listed even when idle** (macOS 14.5), so a per-process tap can be built before a call starts; `--request-access` relies on that.
 **Check**: `services/callCapture.test.js` (real sox: call at its offset, every other sample bit-identical); the call-audio tests at the end of `services/recorder.test.js` (no call → `system.wav` byte-identical through the real `stop()`). On a device: a voicemail call must put the greeting in the transcript; `manifest.callAudio.segments` must be `[]` for a Meet or Zoom session.
 **Pattern**: `native/call-audio-tap/Sources/` (`CallTap.swift`, `main.swift` → `CallWatcher`, `WavWriter.swift`, `CoreAudioProcesses.swift`); `services/callCapture.js`; `services/recorder.js` → `_finishCallAudio()`.
+
+### 25. Watch Receipt Time Cannot Explain a Pre-Arrival Delay
+
+**Symptom**: a short Watch recording appeared much later on the Mac; the phone's
+last fetched status still said processing after completion. The receiver proved
+successful transcription and summary, but had no evidence locating the earlier
+handoff delay.
+**Cause**: recording start and Mac receipt times bound the delay without identifying
+when the phone received the file or queued an upload. A URLSession enqueue also
+does not establish when the OS actually sent bytes.
+**Solution**: optional fixed-size handoff diagnostics in the Watch/phone sidecars,
+carried in an allowlisted upload header; timestamped receiver events correlated
+by UUID; a bounded persisted processing-stage timeline. Invalid optional telemetry
+cannot reject audio, duplicate receipt preserves history, and logging sink errors
+cannot stop a job. New milestone fields remain absent on old recordings. Clocks
+belong to their respective devices; the Mac cannot observe an offline device,
+and post-upload callbacks stay local until a later retry. See `watch/README.md`.
+The separate manual status-refresh behaviour and provider CLI compatibility are
+not changed by diagnostic instrumentation.
+**Check**: `watch/Tests/CaptureStoreTests.swift` (legacy metadata, relaunch,
+duplicate handoff and retry history), `services/watchReceiver.test.js` (correlation,
+privacy allowlist, malformed/oversize telemetry, stage failure, duplicate safety),
+`services/watchProcessor.test.js` (all stage boundaries and conversion failure).
+**Pattern**: record when work enters and leaves each asynchronous handoff, preserving
+unknown history rather than inferring delivery from enqueue.

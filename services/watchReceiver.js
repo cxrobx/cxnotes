@@ -6,6 +6,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const { readTransferDiagnostics, STAGES } = require('./watchDiagnostics');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
@@ -43,7 +44,7 @@ function uploadMetadata(req, id, maxBytes) {
  * No Electron or MCP channel, no changes to desktop capture or its settings.
  */
 function createWatchReceiver({ root, processRecording, maxBytes = DEFAULT_MAX_BYTES,
-  maxStoredBytes = DEFAULT_MAX_STORED_BYTES, onError = () => {} }) {
+  maxStoredBytes = DEFAULT_MAX_STORED_BYTES, onError = () => {}, onEvent = () => {} }) {
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   // CLI holds the single-receiver lock before reaching here. A terminated upload
   // has never been acknowledged; discard only our own orphaned staging folders.
@@ -62,6 +63,10 @@ function createWatchReceiver({ root, processRecording, maxBytes = DEFAULT_MAX_BY
   const stateFor = id => path.join(dirFor(id), 'capture.json');
   const read = id => JSON.parse(fs.readFileSync(stateFor(id), 'utf8'));
   const receipt = record => ({ id: record.id, bytes: record.bytes, sha256: record.sha256, status: record.status });
+  const event = (name, id, details = {}) => {
+    // A broken diagnostic sink must never interrupt acknowledgement or processing.
+    try { onEvent({ at: new Date().toISOString(), event: name, id, ...details }); } catch {}
+  };
 
   function usedBytes() {
     return fs.readdirSync(root).filter(id => UUID.test(id)).reduce((total, id) => total + read(id).bytes, 0);
@@ -76,9 +81,18 @@ function createWatchReceiver({ root, processRecording, maxBytes = DEFAULT_MAX_BY
         let record = read(id);
         if (record.status !== 'queued') continue;
         record.status = 'processing';
+        record.processingStartedAt = new Date().toISOString();
         atomicJSON(stateFor(id), record);
+        event('processing_started', id);
         try {
-          const result = await processRecording(dirFor(id), record);
+          const result = await processRecording(dirFor(id), record, { onStage(stage, status) {
+            if (!STAGES.has(stage) || !['started', 'complete', 'failed'].includes(status)) return;
+            record.processingStage = stage;
+            const entry = { stage, status, at: new Date().toISOString() };
+            record.processingTimeline = [...(record.processingTimeline || []), entry].slice(-32);
+            atomicJSON(stateFor(id), record);
+            event(`stage_${status}`, id, { stage });
+          } });
           record = { ...record, status: 'complete', completedAt: new Date().toISOString(), result };
         } catch (error) {
           // No transcript or external-provider stderr in logs or HTTP responses.
@@ -86,6 +100,8 @@ function createWatchReceiver({ root, processRecording, maxBytes = DEFAULT_MAX_BY
           record = { ...record, status: 'failed', error: 'Processing failed. Original audio is saved; retry on the Mac.' };
         }
         atomicJSON(stateFor(id), record);
+        event(record.status === 'complete' ? 'processing_complete' : 'processing_failed', id,
+          { stage: STAGES.has(record.processingStage) ? record.processingStage : 'unknown' });
       }
     } finally { working = false; }
   }
@@ -101,6 +117,7 @@ function createWatchReceiver({ root, processRecording, maxBytes = DEFAULT_MAX_BY
     if (record.status === 'processing') {
       record.status = 'queued';
       atomicJSON(stateFor(id), record);
+      event('processing_resumed', id);
     }
     if (record.status === 'queued') queue.push(id);
   }
@@ -113,16 +130,22 @@ function createWatchReceiver({ root, processRecording, maxBytes = DEFAULT_MAX_BY
     let temporary;
     let reservedBytes = 0;
     let ownedID;
+    let requestID;
+    const uploadStartedAt = new Date().toISOString();
     try {
       if (req.method === 'GET' && req.url === '/health') return send(200, { service: 'cxnotes-watch', version: 1 });
       const match = /^\/v1\/recordings\/([^/]+)(\/retry)?$/.exec(req.url);
       if (!match || !UUID.test(match[1])) throw fail(404, 'Not found.');
       const id = match[1].toLowerCase();
+      requestID = id;
       if (req.method === 'GET' && !match[2]) {
         if (!fs.existsSync(stateFor(id))) throw fail(404, 'Recording not found.');
         const record = read(id);
         const result = record.result || {};
         return send(200, { ...receipt(record), error: record.error,
+          uploadStartedAt: record.uploadStartedAt, receivedAt: record.receivedAt, processingStartedAt: record.processingStartedAt,
+          completedAt: record.completedAt, transferDiagnostics: record.transferDiagnostics,
+          processingStage: record.processingStage, processingTimeline: record.processingTimeline,
           transcript: result.transcript ? fs.readFileSync(result.transcript, 'utf8') : undefined,
           summary: result.summary ? fs.readFileSync(result.summary, 'utf8') : undefined });
       }
@@ -133,12 +156,14 @@ function createWatchReceiver({ root, processRecording, maxBytes = DEFAULT_MAX_BY
           record.status = 'queued';
           delete record.error;
           atomicJSON(stateFor(id), record);
+          event('processing_retry', id);
           enqueue(id);
         }
         return send(200, receipt(read(id)));
       }
       if (req.method !== 'PUT' || match[2]) throw fail(405, 'Method not allowed.');
       const metadata = uploadMetadata(req, id, maxBytes);
+      event('upload_started', id);
       if (stopping || inflight.size >= 2 || inflight.has(id)) throw fail(503, 'Receiver busy. Retry later.');
       if (!fs.existsSync(stateFor(id)) && usedBytes() + reserved + metadata.bytes > maxStoredBytes) {
         throw fail(507, 'Recording storage limit reached. Audio remains on your iPhone.');
@@ -165,14 +190,19 @@ function createWatchReceiver({ root, processRecording, maxBytes = DEFAULT_MAX_BY
       if (fs.existsSync(stateFor(id))) {
         const existing = read(id);
         if (existing.sha256 !== metadata.sha256 || existing.bytes !== metadata.bytes) throw fail(409, 'Identifier already belongs to a different recording.');
+        event('upload_duplicate', id);
         return send(200, receipt(existing));
       }
-      const record = { ...metadata, status: 'queued', receivedAt: new Date().toISOString() };
+      const record = { ...metadata, status: 'queued', uploadStartedAt,
+        receivedAt: new Date().toISOString(),
+        transferDiagnostics: readTransferDiagnostics(req.headers['x-cxnotes-diagnostics']) };
       atomicJSON(path.join(temporary, 'capture.json'), record);
       fs.renameSync(temporary, dirFor(id)); temporary = null;
+      event('upload_saved', id, { transferDiagnostics: record.transferDiagnostics });
       send(201, receipt(record)); // Only acknowledge after both durable files exist.
       enqueue(id);
     } catch (error) {
+      if (req.method === 'PUT' && requestID) event('upload_failed', requestID, { httpStatus: error.status || 500 });
       if (!res.destroyed) send(error.status || 500, { error: error.status ? error.message : 'Receiver failed. Original audio remains on your iPhone.' });
       if (!error.status) onError(new Error('Watch receiver request failed.'));
     } finally {

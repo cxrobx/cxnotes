@@ -128,3 +128,88 @@ test('restart removes unacknowledged staging data without touching saved audio',
   assert.equal((await put(f.base)).status, 201);
   await f.close();
 });
+
+test('handoff diagnostics separate delivery from processing and omit arbitrary client content', async t => {
+  const events = [];
+  const f = await fixture(t, { onEvent: event => events.push(event),
+    processRecording: async (directory, record, { onStage }) => {
+      onStage('transcription', 'started'); onStage('transcription', 'complete');
+      onStage('summarisation', 'started'); onStage('summarisation', 'complete');
+      // An arbitrary stage from a caller must not become a log entry.
+      onStage('private transcript content', 'failed');
+      return {};
+    } });
+  const id = crypto.randomUUID();
+  const diagnostics = { savedAt: '2026-11-16T12:00:28Z',
+    watchTransferQueuedAt: '2026-11-16T12:00:29Z', phoneReceivedAt: '2026-11-16T14:00:00Z',
+    firstUploadEnqueuedAt: '2026-11-16T14:00:01Z', uploadAttempts: 2,
+    lastUploadErrorCode: -1009, transcript: 'PRIVATE CONTENT', error: 'PRIVATE CONTENT' };
+  assert.equal((await put(f.base, id, audio, {
+    'X-CXNotes-Diagnostics': Buffer.from(JSON.stringify(diagnostics)).toString('base64'),
+  })).status, 201);
+  for (let i = 0; i < 20; i++) await tick();
+  const state = JSON.parse(fs.readFileSync(path.join(f.root, id, 'capture.json')));
+  const result = await (await fetch(`${f.base}/v1/recordings/${id}`)).json();
+  assert.equal(result.status, 'complete');
+  assert.equal(result.transferDiagnostics.phoneReceivedAt, '2026-11-16T14:00:00.000Z');
+  assert.equal(result.transferDiagnostics.uploadAttempts, 2);
+  assert.equal(result.transferDiagnostics.lastUploadErrorCode, -1009);
+  assert.ok(state.uploadStartedAt <= state.receivedAt);
+  assert.ok(state.receivedAt <= state.processingStartedAt);
+  assert.ok(state.processingStartedAt <= state.completedAt);
+  assert.deepEqual(result.processingTimeline.map(e => [e.stage, e.status]), [
+    ['transcription', 'started'], ['transcription', 'complete'],
+    ['summarisation', 'started'], ['summarisation', 'complete'],
+  ]);
+  assert.deepEqual(events.map(e => e.event), ['upload_started', 'upload_saved', 'processing_started',
+    'stage_started', 'stage_complete', 'stage_started', 'stage_complete', 'processing_complete']);
+  assert.ok(events.every(e => e.id === id && Number.isFinite(Date.parse(e.at))));
+  assert.ok(!JSON.stringify([state, result, events]).includes('PRIVATE CONTENT'));
+  assert.ok(!JSON.stringify(events).includes('private transcript'));
+  // Duplicate uploads cannot replace the first observed handoff timeline.
+  await put(f.base, id);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.root, id, 'capture.json'))), state);
+});
+
+test('malformed optional diagnostics cannot block audio delivery; log sink cannot break jobs', async t => {
+  const f = await fixture(t, { onEvent() { throw new Error('sink unavailable'); } });
+  for (const value of ['not-json', Buffer.from('{"savedAt":"bad", "uploadAttempts":"secret"}').toString('base64'), 'A'.repeat(4097)]) {
+    const id = crypto.randomUUID();
+    assert.equal((await put(f.base, id, audio, { 'X-CXNotes-Diagnostics': value })).status, 201);
+    for (let i = 0; i < 20; i++) await tick();
+    const result = await (await fetch(`${f.base}/v1/recordings/${id}`)).json();
+    assert.equal(result.status, 'complete');
+    assert.equal(result.transferDiagnostics, undefined);
+  }
+});
+
+test('failed stage stays available in status without leaking provider stderr', async t => {
+  const events = [];
+  const f = await fixture(t, { onEvent: event => events.push(event), processRecording: async (dir, record, { onStage }) => {
+    onStage('conversion', 'started'); onStage('conversion', 'failed');
+    throw new Error('PRIVATE provider stderr');
+  } });
+  const id = crypto.randomUUID();
+  await put(f.base, id);
+  for (let i = 0; i < 20; i++) await tick();
+  const result = await (await fetch(`${f.base}/v1/recordings/${id}`)).json();
+  assert.equal(result.status, 'failed');
+  assert.equal(result.processingStage, 'conversion');
+  assert.equal(events.at(-1).event, 'processing_failed');
+  assert.equal(events.at(-1).stage, 'conversion');
+  assert.ok(!JSON.stringify([events, result]).includes('PRIVATE'));
+  assert.deepEqual(fs.readFileSync(path.join(f.root, id, 'audio.m4a')), audio);
+});
+
+test('repeated stage events cannot grow a capture timeline without bound', async t => {
+  const f = await fixture(t, { processRecording: async (dir, record, { onStage }) => {
+    for (let i = 0; i < 40; i++) onStage('conversion', 'started');
+    return {};
+  } });
+  const id = crypto.randomUUID();
+  await put(f.base, id);
+  for (let i = 0; i < 20; i++) await tick();
+  const result = await (await fetch(`${f.base}/v1/recordings/${id}`)).json();
+  assert.equal(result.status, 'complete');
+  assert.equal(result.processingTimeline.length, 32);
+});

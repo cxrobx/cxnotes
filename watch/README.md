@@ -97,6 +97,38 @@ Logs: `~/Library/Logs/CXNotes/watch-receiver.log` and
 `watch-receiver-error.log`. Node and the Python launcher use absolute paths,
 and the agent has an explicit PATH for transcription and summary tools.
 
+### Diagnosing a delayed recording
+
+New recordings carry content-free milestones in their atomic JSON sidecars:
+saved on Watch, first WatchConnectivity enqueue, received and verified on iPhone,
+first/latest background-upload enqueue, attempt count, connectivity waits, and
+latest completion/HTTP/network error codes. Watch transfer completion and Mac
+acknowledgement are also saved locally. Duplicate deliveries preserve the first
+receipt and existing upload history. Enqueue means work was handed to the OS;
+it does not mean bytes were sent then. The attempt count counts app-scheduled
+URLSession tasks, not the OS's internal network retries.
+
+Each upload sends a bounded snapshot of these milestones to the Mac. The receiver
+accepts only known timestamp/integer fields; malformed optional diagnostics cannot
+reject otherwise valid audio. `capture.json` and the recording GET response retain
+the snapshot, Mac upload/receipt times, processing start/completion, and a bounded
+32-event conversion/transcription/summarisation/export timeline. Timestamped JSON
+events in the receiver log use the same recording UUID to connect the stages and
+record HTTP failures, duplicate uploads, retries and restart recovery. No audio,
+transcript, summary, arbitrary client text or raw provider error is added to these
+diagnostic events. Local sidecars use whole-second ISO-8601 dates; Mac dates have
+millisecond precision. Device clock differences may affect cross-device intervals.
+
+Compare Watch save → phone receipt to locate a WatchConnectivity delay, phone
+receipt → upload enqueue for app scheduling, enqueue → Mac request/receipt for
+background/network delivery, and Mac receipt → processing completion for the
+backend. Failures before arrival remain on the Watch/phone until a later upload;
+the Mac cannot remotely observe an offline device. Upload acknowledgements and
+Watch completion callbacks occur after their outbound snapshot and therefore
+remain local unless included in a later retry. Existing recordings have no
+invented history: missing fields remain unknown. A fresh real-device recording
+after installing both updated apps is required to validate the full timeline.
+
 To stop the service and disable subsequent login startup:
 
 ```sh
