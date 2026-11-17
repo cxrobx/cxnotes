@@ -71,7 +71,9 @@ No App Store/TestFlight publication or automatic agent actions were performed.
   UI rerun was queued behind another session's long simulator run, then cancelled;
   validation for this asset-only update uses the signed asset compilation and
   rendered artwork rather than claiming a new UI-suite pass.
-- Installation of this icon update is pending: the mini's Watch connection
-  returned a Bluetooth rejection, and the laptop's connection timed out.
-  The previous recording-capable app remains installed. The user has been
-  asked to wake/unlock the Watch and confirm that no recording is active.
+- Installed the icon update in place on the Duo and Ultra 2 on 17 November,
+  after the user confirmed the Watch was awake, unlocked and not recording.
+  CoreDevice returned the actual installed icon for each app with
+  `Is Placeholder: false`; both rendered icons were visually inspected.
+  Both existing Watch audio files and their metadata remain present with the
+  same sizes and modification times. The receiver HTTPS health remains 200.
