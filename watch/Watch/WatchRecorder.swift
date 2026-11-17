@@ -103,8 +103,12 @@ final class WatchRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate, 
             let outstanding = Set(WCSession.default.outstandingFileTransfers.compactMap {
                 $0.file.metadata?["id"] as? String
             })
-            for record in try store.all() where record.status == .saved || record.status == .interrupted {
+            for var record in try store.all() where record.status == .saved || record.status == .interrupted {
                 guard !outstanding.contains(record.id.uuidString), !record.sha256.isEmpty else { continue }
+                var diagnostics = record.diagnostics ?? CaptureDiagnostics()
+                diagnostics.watchTransferQueuedAt = diagnostics.watchTransferQueuedAt ?? Date()
+                record.diagnostics = diagnostics
+                try store.save(record)
                 let metadata: [String: Any] = ["id": record.id.uuidString,
                                              "record": try CaptureStore.encoder().encode(record)]
                 WCSession.default.transferFile(store.audioURL(record.id), metadata: metadata)
@@ -147,6 +151,17 @@ final class WatchRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate, 
 
     nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
         Task { @MainActor in
+            if let raw = fileTransfer.file.metadata?["id"] as? String, let id = UUID(uuidString: raw),
+               let store = self.store {
+                do {
+                    var record = try store.load(id)
+                    var diagnostics = record.diagnostics ?? CaptureDiagnostics()
+                    diagnostics.watchTransferFinishedAt = Date()
+                    diagnostics.watchTransferErrorCode = error.map { ($0 as NSError).code }
+                    record.diagnostics = diagnostics
+                    try store.save(record)
+                } catch { self.issue = "Could not save transfer diagnostics. Original audio is retained." }
+            }
             if let error { self.issue = "Audio kept on watch. Transfer will retry: \(error.localizedDescription)" }
             WatchDelegate.finishConnectivityTasksIfReady()
         }

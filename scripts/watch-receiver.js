@@ -19,13 +19,16 @@ if (!Number.isInteger(lockFD) || lockFD < 3) {
 }
 fs.fstatSync(lockFD);
 const receiver = createWatchReceiver({ root, processRecording: processWatchRecording,
+  onEvent: event => console.log(JSON.stringify({ service: 'cxnotes-watch', ...event })),
   onError: error => console.error(error.message) });
 receiver.server.on('error', () => { console.error('Could not start watch receiver. Check the port and storage permissions.'); process.exitCode = 1; });
-receiver.server.listen(port, '127.0.0.1', () => console.log(`CXNotes watch receiver listening on loopback port ${port}. Tailnet HTTPS Serve required.`));
+receiver.server.listen(port, '127.0.0.1', () => console.log(JSON.stringify({
+  service: 'cxnotes-watch', event: 'receiver_started', at: new Date().toISOString(), port,
+})));
 let closing = false;
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => {
   if (closing) return;
   closing = true;
-  console.log('Finishing the active job; queued recordings remain on disk.');
+  console.log(JSON.stringify({ service: 'cxnotes-watch', event: 'receiver_stopping', at: new Date().toISOString() }));
   await receiver.close();
 });

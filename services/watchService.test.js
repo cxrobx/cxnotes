@@ -32,7 +32,13 @@ function start(root, port) {
   const ready = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`Receiver startup timed out: ${output}`)), 10000);
     child.stdout.on('data', () => {
-      if (output.includes('listening on loopback')) { clearTimeout(timer); resolve(); }
+      for (const line of output.split('\n')) {
+        let event;
+        try { event = JSON.parse(line); } catch { continue; }
+        if (event.service === 'cxnotes-watch' && event.event === 'receiver_started' && event.port === port) {
+          clearTimeout(timer); resolve(event);
+        }
+      }
     });
     child.once('exit', () => { clearTimeout(timer); reject(new Error(output)); });
   });
@@ -54,7 +60,8 @@ test('OS lock survives exec, rejects duplicate writers, and recovers from SIGKIL
   fs.writeFileSync(path.join(root, '.receiver.lock'), '99999999');
   fs.writeFileSync(path.join(root, 'retained.m4a'), 'retained recording');
   running = start(root, port);
-  await running.ready;
+  const started = await running.ready;
+  assert.ok(Number.isFinite(Date.parse(started.at)));
   assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
   const duplicate = spawnSync('/usr/bin/python3', [launcher, process.execPath], {
     env: { ...process.env, CXNOTES_WATCH_ROOT: root, CXNOTES_WATCH_PORT: '0' },

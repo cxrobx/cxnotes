@@ -77,3 +77,29 @@ No App Store/TestFlight publication or automatic agent actions were performed.
   `Is Placeholder: false`; both rendered icons were visually inspected.
   Both existing Watch audio files and their metadata remain present with the
   same sizes and modification times. The receiver HTTPS health remains 200.
+
+## Delivery diagnostics — 17 November 2026
+
+- All 902 Node tests and six Swift persistence tests pass. Coverage includes old
+  sidecars without diagnostics, duplicate receipt preserving handoff/retry history,
+  invalid and oversized optional telemetry, the privacy allowlist, failed stages,
+  bounded stage history, and actual process lock/restart behaviour. The service
+  test now validates the timestamped JSON startup event and still checks the
+  loopback health endpoint and SIGKILL recovery.
+- The signed iPhone + Watch + complication build succeeded on the mini. Its
+  initially selected cached wildcard profile omitted the Ultra 2. Reused the
+  valid profile from the successful icon installation, which already includes
+  both devices and the mini's signing certificate, to re-sign the built bundles
+  while preserving entitlements. Strict deep signature verification passed.
+  No device registration, new certificate or developer-account change was needed.
+- Installed the corrected bundles in place on the Duo and Ultra 2 and launched
+  both normally. Both original audio files remain on each device with their
+  original sizes and audio modification times. Existing phone sidecars are also
+  unchanged. No recording was initiated by verification.
+- Gracefully restarted the idle mini receiver. Its live log now has timestamped,
+  UUID-correlated JSON events. Re-uploading a retained completed capture with the
+  same ID/checksum returned HTTP 200 and `upload_duplicate`, without changing its
+  metadata or reprocessing it; its transcript and summary still return complete.
+- The regression suite proves the handoff header and staged processor in an
+  isolated receiver. A new hardware recording has not yet exercised the updated
+  Watch → phone → Mac timeline end to end. Old missing handoff times stay unknown.

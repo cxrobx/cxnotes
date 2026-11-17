@@ -119,6 +119,9 @@ final class PhoneModel: NSObject, ObservableObject, WCSessionDelegate, URLSessio
                     try store.save(record)
                     continue
                 }
+                var diagnostics = record.diagnostics ?? CaptureDiagnostics()
+                diagnostics.enqueueUpload()
+                record.diagnostics = diagnostics
                 var request = URLRequest(url: base.appendingPathComponent("v1/recordings/\(record.id.uuidString)"))
                 request.httpMethod = "PUT"
                 request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
@@ -126,6 +129,7 @@ final class PhoneModel: NSObject, ObservableObject, WCSessionDelegate, URLSessio
                 request.setValue(ISO8601DateFormatter().string(from: record.startedAt), forHTTPHeaderField: "X-CXNotes-Started-At")
                 request.setValue(String(record.duration), forHTTPHeaderField: "X-CXNotes-Duration")
                 request.setValue(String(record.bytes), forHTTPHeaderField: "Content-Length")
+                request.setValue(try diagnostics.uploadHeader(), forHTTPHeaderField: "X-CXNotes-Diagnostics")
                 let task = uploads.uploadTask(with: request, fromFile: store.audioURL(record.id))
                 task.taskDescription = record.id.uuidString
                 record.status = .uploading
@@ -203,19 +207,39 @@ final class PhoneModel: NSObject, ObservableObject, WCSessionDelegate, URLSessio
             do {
                 guard let store = self.store else { return }
                 var record = try store.load(id)
+                var diagnostics = record.diagnostics ?? CaptureDiagnostics()
+                diagnostics.lastUploadFinishedAt = Date()
+                diagnostics.lastUploadHTTPStatus = code
+                diagnostics.lastUploadErrorCode = error.map { ($0 as NSError).code }
                 if error == nil, code == 200 || code == 201,
                    let receipt, UUID(uuidString: receipt.id) == id,
                    receipt.sha256 == record.sha256, receipt.bytes == record.bytes {
                     record.status = .uploaded
                     record.processingStatus = receipt.status
                     record.issue = nil
+                    diagnostics.uploadAcknowledgedAt = Date()
                 } else {
                     record.status = .onPhone
                     record.issue = "Audio is safe on this iPhone. Could not upload\(code.map { " (HTTP \($0))" } ?? ""). Retry when the Mac and Tailscale are connected."
                 }
+                record.diagnostics = diagnostics
                 try store.save(record)
                 try self.reload()
             } catch { self.issue = error.localizedDescription }
+        }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) {
+        guard let raw = task.taskDescription, let id = UUID(uuidString: raw) else { return }
+        Task { @MainActor in
+            do {
+                guard let store = self.store else { return }
+                var record = try store.load(id)
+                var diagnostics = record.diagnostics ?? CaptureDiagnostics()
+                diagnostics.lastConnectivityWaitAt = Date()
+                record.diagnostics = diagnostics
+                try store.save(record)
+            } catch { self.issue = "Could not save transfer diagnostics. Original audio is retained." }
         }
     }
 

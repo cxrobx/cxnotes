@@ -26,10 +26,39 @@ struct CaptureRecord: Codable, Identifiable, Equatable {
     var status: CaptureStatus = .recording
     var issue: String?
     var processingStatus: String?
+    var diagnostics: CaptureDiagnostics?
 
     init(id: UUID = UUID(), startedAt: Date = Date()) {
         self.id = id
         self.startedAt = startedAt
+    }
+}
+
+/// Fixed-size, content-free milestones. Enqueue time is not network delivery time.
+/// Optional so old sidecars and transfers remain readable without inventing dates.
+struct CaptureDiagnostics: Codable, Equatable {
+    var savedAt: Date?
+    var watchTransferQueuedAt: Date?
+    var watchTransferFinishedAt: Date?
+    var watchTransferErrorCode: Int?
+    var phoneReceivedAt: Date?
+    var firstUploadEnqueuedAt: Date?
+    var lastUploadEnqueuedAt: Date?
+    var uploadAttempts: Int?
+    var lastConnectivityWaitAt: Date?
+    var lastUploadFinishedAt: Date?
+    var lastUploadHTTPStatus: Int?
+    var lastUploadErrorCode: Int?
+    var uploadAcknowledgedAt: Date?
+
+    mutating func enqueueUpload(at date: Date = Date()) {
+        firstUploadEnqueuedAt = firstUploadEnqueuedAt ?? date
+        lastUploadEnqueuedAt = date
+        uploadAttempts = (uploadAttempts ?? 0) + 1
+    }
+
+    func uploadHeader() throws -> String {
+        try CaptureStore.encoder().encode(self).base64EncodedString()
     }
 }
 
@@ -86,6 +115,9 @@ struct CaptureStore {
         sealed.bytes = Int64(bytes)
         sealed.sha256 = try Self.digest(audio)
         sealed.status = interrupted ? .interrupted : .saved
+        var diagnostics = sealed.diagnostics ?? CaptureDiagnostics()
+        diagnostics.savedAt = diagnostics.savedAt ?? Date()
+        sealed.diagnostics = diagnostics
         try save(sealed)
         return sealed
     }
@@ -110,6 +142,9 @@ struct CaptureStore {
         var received = incoming
         received.status = .onPhone
         received.issue = nil
+        var diagnostics = received.diagnostics ?? CaptureDiagnostics()
+        diagnostics.phoneReceivedAt = Date()
+        received.diagnostics = diagnostics
         try save(received)
         return received
     }
