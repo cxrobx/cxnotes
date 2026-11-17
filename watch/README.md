@@ -52,10 +52,11 @@ publicly or enable Funnel.** Nothing in this prototype changes those ACLs.
 
 `CXNOTES_WATCH_ROOT` overrides storage, and `CXNOTES_WATCH_PORT` overrides the
 loopback port. The default is
-`~/Library/Application Support/CXNotes/watch-captures/`. A `.receiver.lock`
-prevents concurrent receiver processes; after an unclean exit, check the old
-PID is dead before removing that lock. SIGINT/SIGTERM stops accepting work and
-finishes the active job. Queued work resumes on the next start.
+`~/Library/Application Support/CXNotes/watch-captures/`. The Python launcher
+holds an OS advisory lock on `.receiver.lock` across exec into Node. A crash or
+reboot releases it automatically; leftover PID text cannot block a restart.
+Do not delete the lock file while a receiver is running. SIGINT/SIGTERM stops
+accepting work and finishes the active job. Queued work resumes on the next start.
 
 Stop serving when finished:
 
@@ -63,9 +64,32 @@ Stop serving when finished:
 /Applications/Tailscale.app/Contents/MacOS/Tailscale serve --https=8931 off
 ```
 
-For an always-on installation, put the receiver in an approved user LaunchAgent
-and exempt its port from dev-reaper. This prototype does not silently install a
-persistent service or publish an endpoint.
+For an always-on installation on macOS, stop a foreground receiver first, then:
+
+```sh
+npm run watch:install
+```
+
+This installs `~/Library/LaunchAgents/com.cx.cxnotes-watch-receiver.plist` and
+starts it in the current user's GUI login domain. `RunAtLoad` starts it at login;
+`KeepAlive` restarts it on exit, with a 15-second throttle against crash loops.
+The mini already uses automatic login, so it starts again after a reboot. No
+root daemon or additional network exposure is needed. The existing tailnet Serve
+configuration is retained. Port 8931 remains exempt from dev-reaper.
+
+Logs: `~/Library/Logs/CXNotes/watch-receiver.log` and
+`watch-receiver-error.log`. Node and the Python launcher use absolute paths,
+and the agent has an explicit PATH for transcription and summary tools.
+
+To stop the service and disable subsequent login startup:
+
+```sh
+launchctl bootout gui/$(id -u)/com.cx.cxnotes-watch-receiver
+launchctl disable gui/$(id -u)/com.cx.cxnotes-watch-receiver
+```
+
+The installer can re-enable it later. It refuses to overwrite a loaded job;
+unload the job before reinstalling. It does not create or change a Serve entry.
 
 ## What happens to audio
 
