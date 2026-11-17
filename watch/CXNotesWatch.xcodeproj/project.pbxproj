@@ -1,0 +1,643 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1504A46C7302598D97FB193D /* WatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6640F9502719E35A8876C8E /* WatchApp.swift */; };
+		32E346695C020B2F1041DB32 /* PhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3728728D2ACE630B5C0D73D /* PhoneApp.swift */; };
+		36752CE806905F835AB103B1 /* CXNotesRecord.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 35C99289C2F1FCB97F7C4AB1 /* CXNotesRecord.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5CCA7E0271175930873E96AE /* CompanionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 003269B1E62A1A4837A8C8BE /* CompanionUITests.swift */; };
+		76CDBE2B493AB6F17F261A99 /* WatchRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46AEEDD49C428771A0C21B3F /* WatchRecorder.swift */; };
+		95B31119EE266B99F35CE406 /* RecordComplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD97E9002ED1821113E7B1C8 /* RecordComplication.swift */; };
+		D99DC29E0CCA0F53FCFCE079 /* CaptureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23FB6CC57A25160D63893CE8 /* CaptureStore.swift */; };
+		EFFCAE04C1B1BC0F6ADFBBDD /* PhoneModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3348176B788CC4A4B948721 /* PhoneModel.swift */; };
+		F3C9886E135D15DDE26DC666 /* CXNotesWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 7E96F5FCD2E9D04568D64779 /* CXNotesWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		FD1AAD5E0407AC45EE27E9DD /* CaptureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23FB6CC57A25160D63893CE8 /* CaptureStore.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		2FE9D4181728BEF3508D8FEB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2CB621F7D3953F0C1A07B6A0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1202BC7D4A20014A9A1901D7;
+			remoteInfo = CXNotesWatch;
+		};
+		B779436867A9199A89954E16 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2CB621F7D3953F0C1A07B6A0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C0718D07FF4325EED8626557;
+			remoteInfo = CXNotesRecord;
+		};
+		CA0A44815A0803CEAEE0ECBB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2CB621F7D3953F0C1A07B6A0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4F675108BF81939C0DF5EA58;
+			remoteInfo = CXNotesPhone;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B6E08C4E29A953EB782B555B /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				36752CE806905F835AB103B1 /* CXNotesRecord.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DEC0373D9171639C899D407C /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				F3C9886E135D15DDE26DC666 /* CXNotesWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		003269B1E62A1A4837A8C8BE /* CompanionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionUITests.swift; sourceTree = "<group>"; };
+		16D9C16B74FDA529F0A0C322 /* CXNotesPhone.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CXNotesPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		23FB6CC57A25160D63893CE8 /* CaptureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureStore.swift; sourceTree = "<group>"; };
+		35C99289C2F1FCB97F7C4AB1 /* CXNotesRecord.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CXNotesRecord.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		46AEEDD49C428771A0C21B3F /* WatchRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRecorder.swift; sourceTree = "<group>"; };
+		7E96F5FCD2E9D04568D64779 /* CXNotesWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CXNotesWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		874DD7E90ACAA6A15A82CFCE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		A27AADF5E28B4797463A5A06 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		BA5045EA2873192E0DD6BB88 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		BD97E9002ED1821113E7B1C8 /* RecordComplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordComplication.swift; sourceTree = "<group>"; };
+		CBCE0A62363E4F6099CECA12 /* CXNotesPhoneUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CXNotesPhoneUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F3348176B788CC4A4B948721 /* PhoneModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneModel.swift; sourceTree = "<group>"; };
+		F3728728D2ACE630B5C0D73D /* PhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneApp.swift; sourceTree = "<group>"; };
+		F6640F9502719E35A8876C8E /* WatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchApp.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		02B87530B98DF83AE1795AC8 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				003269B1E62A1A4837A8C8BE /* CompanionUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		419F493FF1AB730DAB3A2C15 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				16D9C16B74FDA529F0A0C322 /* CXNotesPhone.app */,
+				CBCE0A62363E4F6099CECA12 /* CXNotesPhoneUITests.xctest */,
+				35C99289C2F1FCB97F7C4AB1 /* CXNotesRecord.appex */,
+				7E96F5FCD2E9D04568D64779 /* CXNotesWatch.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		561F4F33F64CB2EEC074750F /* Watch */ = {
+			isa = PBXGroup;
+			children = (
+				874DD7E90ACAA6A15A82CFCE /* Info.plist */,
+				F6640F9502719E35A8876C8E /* WatchApp.swift */,
+				46AEEDD49C428771A0C21B3F /* WatchRecorder.swift */,
+			);
+			path = Watch;
+			sourceTree = "<group>";
+		};
+		67FF81D335350C853556F46D /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				23FB6CC57A25160D63893CE8 /* CaptureStore.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		DB8B1254BD26EAC9546B2FE3 = {
+			isa = PBXGroup;
+			children = (
+				E5B7144D97AB29A1162FD015 /* Complication */,
+				67FF81D335350C853556F46D /* Core */,
+				F2DB3990574E7CACF68348C5 /* Phone */,
+				02B87530B98DF83AE1795AC8 /* UITests */,
+				561F4F33F64CB2EEC074750F /* Watch */,
+				419F493FF1AB730DAB3A2C15 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E5B7144D97AB29A1162FD015 /* Complication */ = {
+			isa = PBXGroup;
+			children = (
+				BA5045EA2873192E0DD6BB88 /* Info.plist */,
+				BD97E9002ED1821113E7B1C8 /* RecordComplication.swift */,
+			);
+			path = Complication;
+			sourceTree = "<group>";
+		};
+		F2DB3990574E7CACF68348C5 /* Phone */ = {
+			isa = PBXGroup;
+			children = (
+				A27AADF5E28B4797463A5A06 /* Info.plist */,
+				F3728728D2ACE630B5C0D73D /* PhoneApp.swift */,
+				F3348176B788CC4A4B948721 /* PhoneModel.swift */,
+			);
+			path = Phone;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1202BC7D4A20014A9A1901D7 /* CXNotesWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BC5CFF3E0B0E41C57975A29F /* Build configuration list for PBXNativeTarget "CXNotesWatch" */;
+			buildPhases = (
+				E837C7C72CF498C1AEDB9536 /* Sources */,
+				B6E08C4E29A953EB782B555B /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1B000429789A8EBD60BD10DF /* PBXTargetDependency */,
+			);
+			name = CXNotesWatch;
+			packageProductDependencies = (
+			);
+			productName = CXNotesWatch;
+			productReference = 7E96F5FCD2E9D04568D64779 /* CXNotesWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4F675108BF81939C0DF5EA58 /* CXNotesPhone */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 28DE2A143EE0BFBE1A1BB9E6 /* Build configuration list for PBXNativeTarget "CXNotesPhone" */;
+			buildPhases = (
+				705D65956F6038FE7CCF853F /* Sources */,
+				DEC0373D9171639C899D407C /* Embed Watch Content */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2DB5B38813A98092FB1F5985 /* PBXTargetDependency */,
+			);
+			name = CXNotesPhone;
+			packageProductDependencies = (
+			);
+			productName = CXNotesPhone;
+			productReference = 16D9C16B74FDA529F0A0C322 /* CXNotesPhone.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C0718D07FF4325EED8626557 /* CXNotesRecord */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 526ABCCF8092BFEF21ACBE1D /* Build configuration list for PBXNativeTarget "CXNotesRecord" */;
+			buildPhases = (
+				4B478B427649E98028D81300 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CXNotesRecord;
+			packageProductDependencies = (
+			);
+			productName = CXNotesRecord;
+			productReference = 35C99289C2F1FCB97F7C4AB1 /* CXNotesRecord.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		D97FD37F4CDF531538584EE2 /* CXNotesPhoneUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 233A56EEE22FFD8206F57381 /* Build configuration list for PBXNativeTarget "CXNotesPhoneUITests" */;
+			buildPhases = (
+				43FFB37754B44321834ED73C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7B3CD40355D5EDF407240073 /* PBXTargetDependency */,
+			);
+			name = CXNotesPhoneUITests;
+			packageProductDependencies = (
+			);
+			productName = CXNotesPhoneUITests;
+			productReference = CBCE0A62363E4F6099CECA12 /* CXNotesPhoneUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2CB621F7D3953F0C1A07B6A0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					1202BC7D4A20014A9A1901D7 = {
+						DevelopmentTeam = CCYV5HQZCM;
+						ProvisioningStyle = Automatic;
+					};
+					4F675108BF81939C0DF5EA58 = {
+						DevelopmentTeam = CCYV5HQZCM;
+						ProvisioningStyle = Automatic;
+					};
+					C0718D07FF4325EED8626557 = {
+						DevelopmentTeam = CCYV5HQZCM;
+						ProvisioningStyle = Automatic;
+					};
+					D97FD37F4CDF531538584EE2 = {
+						DevelopmentTeam = CCYV5HQZCM;
+						ProvisioningStyle = Automatic;
+						TestTargetID = 4F675108BF81939C0DF5EA58;
+					};
+				};
+			};
+			buildConfigurationList = 39E45EA4458D05825E590845 /* Build configuration list for PBXProject "CXNotesWatch" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = DB8B1254BD26EAC9546B2FE3;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 419F493FF1AB730DAB3A2C15 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4F675108BF81939C0DF5EA58 /* CXNotesPhone */,
+				1202BC7D4A20014A9A1901D7 /* CXNotesWatch */,
+				C0718D07FF4325EED8626557 /* CXNotesRecord */,
+				D97FD37F4CDF531538584EE2 /* CXNotesPhoneUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		43FFB37754B44321834ED73C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5CCA7E0271175930873E96AE /* CompanionUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4B478B427649E98028D81300 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				95B31119EE266B99F35CE406 /* RecordComplication.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		705D65956F6038FE7CCF853F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FD1AAD5E0407AC45EE27E9DD /* CaptureStore.swift in Sources */,
+				32E346695C020B2F1041DB32 /* PhoneApp.swift in Sources */,
+				EFFCAE04C1B1BC0F6ADFBBDD /* PhoneModel.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E837C7C72CF498C1AEDB9536 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D99DC29E0CCA0F53FCFCE079 /* CaptureStore.swift in Sources */,
+				1504A46C7302598D97FB193D /* WatchApp.swift in Sources */,
+				76CDBE2B493AB6F17F261A99 /* WatchRecorder.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1B000429789A8EBD60BD10DF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C0718D07FF4325EED8626557 /* CXNotesRecord */;
+			targetProxy = B779436867A9199A89954E16 /* PBXContainerItemProxy */;
+		};
+		2DB5B38813A98092FB1F5985 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1202BC7D4A20014A9A1901D7 /* CXNotesWatch */;
+			targetProxy = 2FE9D4181728BEF3508D8FEB /* PBXContainerItemProxy */;
+		};
+		7B3CD40355D5EDF407240073 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4F675108BF81939C0DF5EA58 /* CXNotesPhone */;
+			targetProxy = CA0A44815A0803CEAEE0ECBB /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		3BCDC5F351081263C61FAE49 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = Complication/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.cxventures.cxnoteswatch.watchkitapp.record;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
+		56345072178914D472CA8821 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = CCYV5HQZCM;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		584D5C47442BAE595FE49C72 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.cxventures.cxnoteswatch.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = CXNotesPhone;
+			};
+			name = Release;
+		};
+		594D1BAD68AAD908D4A5FF90 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = CCYV5HQZCM;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		72A118D9A072E3567508D5B6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.cxventures.cxnoteswatch.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = CXNotesPhone;
+			};
+			name = Debug;
+		};
+		815CF02E7DC253F72FCA3947 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = Watch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = io.cxventures.cxnoteswatch.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
+		96CB437E73829B3B2D0A941E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Phone/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.cxventures.cxnoteswatch;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		9D6AB920B2E5FBA836FB68FB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Phone/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.cxventures.cxnoteswatch;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		C01F8414313DFE405E9137CB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = Watch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = io.cxventures.cxnoteswatch.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
+		FAB01755E0EA85172AFE5DDA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = Complication/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.cxventures.cxnoteswatch.watchkitapp.record;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		233A56EEE22FFD8206F57381 /* Build configuration list for PBXNativeTarget "CXNotesPhoneUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				72A118D9A072E3567508D5B6 /* Debug */,
+				584D5C47442BAE595FE49C72 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		28DE2A143EE0BFBE1A1BB9E6 /* Build configuration list for PBXNativeTarget "CXNotesPhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				96CB437E73829B3B2D0A941E /* Debug */,
+				9D6AB920B2E5FBA836FB68FB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		39E45EA4458D05825E590845 /* Build configuration list for PBXProject "CXNotesWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				56345072178914D472CA8821 /* Debug */,
+				594D1BAD68AAD908D4A5FF90 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		526ABCCF8092BFEF21ACBE1D /* Build configuration list for PBXNativeTarget "CXNotesRecord" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3BCDC5F351081263C61FAE49 /* Debug */,
+				FAB01755E0EA85172AFE5DDA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BC5CFF3E0B0E41C57975A29F /* Build configuration list for PBXNativeTarget "CXNotesWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				815CF02E7DC253F72FCA3947 /* Debug */,
+				C01F8414313DFE405E9137CB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 2CB621F7D3953F0C1A07B6A0 /* Project object */;
+}

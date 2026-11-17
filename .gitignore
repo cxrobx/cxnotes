@@ -50,6 +50,9 @@ whisper.cpp/
 
 # Swift build artifacts
 native/*/.build/
+watch/.build/
+watch/.swiftpm/
+watch/CXNotesWatch.xcodeproj/xcuserdata/
 
 # Random
 .history
