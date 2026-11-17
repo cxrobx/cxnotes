@@ -2,7 +2,7 @@
 
 ## Passed
 
-- Full CXNotes Node suite: **896 tests, zero failures or skips**. Includes eight
+- Full CXNotes Node suite: **898 tests, zero failures or skips**. Includes eight
   receiver/processor tests for retry idempotency, content checks, bounded uploads,
   restart recovery, staging cleanup, strict-local provider settings, and shutdown.
 - Shared Swift store suite: **4 tests, zero failures**. Relaunch persistence,
@@ -37,6 +37,15 @@
 - Receiver is running on loopback **127.0.0.1:8931**, published only through
   existing tailnet HTTPS Serve on port 8931. Both health endpoints return 200
   with the expected service identity. Its port is exempted from dev-reaper.
+- Automatic startup installed as the user's `com.cx.cxnotes-watch-receiver`
+  LaunchAgent, with RunAtLoad, KeepAlive and a 15-second restart throttle. The
+  mini's automatic login setting is enabled. A login-context write probe passed
+  for the configured vault and removed its temporary hidden file immediately.
+- Crash recovery verified against the running idle service: SIGKILL caused a new
+  receiver PID to start, HTTPS health returned 200, and saved recording metadata
+  stayed byte-identical. Real-process regression tests also verify that the OS
+  lock survives exec, prevents duplicate writers and releases on SIGKILL without
+  deleting retained audio. No full-machine reboot was performed for this check.
 
 ## Still required before relying on long conversations
 
@@ -45,9 +54,6 @@
 - Real phone/call interruptions, prolonged disconnection followed by delivery,
   and abrupt process termination recovery. These have mechanical failure-path
   coverage but not a full hardware acceptance sweep.
-- The receiver is a running prototype process, **not an auto-start service**.
-  It needs restarting after a Mac reboot. No permanent receiver LaunchAgent was
-  installed. The phone and Watch retain audio while the receiver is offline.
 - No Watch simulator runtime is installed. Short real-device capture and
   transfer have been verified; long-duration and battery behaviour require hardware.
 
