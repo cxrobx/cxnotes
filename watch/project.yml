@@ -21,6 +21,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.cxventures.cxnoteswatch
         TARGETED_DEVICE_FAMILY: '1'
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Phone/Info.plist
       properties:
@@ -37,6 +38,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.cxventures.cxnoteswatch.watchkitapp
         SKIP_INSTALL: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Watch/Info.plist
       properties:

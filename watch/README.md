@@ -28,6 +28,22 @@ The three bundle identifiers are under `io.cxventures.cxnoteswatch`, signed with
 the existing development team. No inference key is in the app. The watch works
 offline; a paired iPhone running the companion is needed to reach the Mac.
 
+## App icons
+
+The iPhone and Watch share CXNotes' recording-card mark: a red recording dot,
+five waveform bars, and a charcoal background. Both targets compile their own
+`Assets.xcassets/AppIcon.appiconset`. Artwork is opaque and full-bleed; the system
+applies the rounded iPhone mask or circular Watch mask.
+
+Regenerate from the repository root:
+
+```sh
+uv run --with pillow python scripts/make-watch-icons.py
+```
+
+The generator reuses the desktop icon's mark and colour constants from
+`scripts/make-icon.py`. The desktop PNG retains its original geometry and pixels.
+
 ## Receiver
 
 From the CXNotes repository root:
