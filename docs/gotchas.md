@@ -451,3 +451,32 @@ privacy allowlist, malformed/oversize telemetry, stage failure, duplicate safety
 `services/watchProcessor.test.js` (all stage boundaries and conversion failure).
 **Pattern**: record when work enters and leaves each asynchronous handoff, preserving
 unknown history rather than inferring delivery from enqueue.
+
+### 26. Pressing Record Froze the Whole Mac — coreaudiod Stopped Answering and Nothing Noticed
+
+**Symptom** (2026-11-20, mid-Zoom with AirPods connected, 32 days of uptime): Record
+was clicked at 10:04:45; the session dir got a `manifest.json` and nothing else — no
+`system.wav`, no `mic.wav`. WindowServer stalled at 10:05:48 and the Mac had to be
+forced off (`ResetCounter` boot faults `btn_rst,finger_reset force_off`, no panic).
+Zoom dropped the call.
+**What the logs prove**: coreaudiod answered CXNotes' `system_profiler` device query
+at 10:04:54, then logged nothing at all after 10:04:55.491 — the second the SCK
+helper and sox started. The helper fetched shareable content (10:04:55.957) and
+never printed `STATUS: Capturing system audio`, i.e. `startCapture` never returned.
+sox never created its file. Both block inside coreaudiod. The identical setup (same
+meeting series, MacBook mic, call audio on) recorded 40 minutes on 2026-11-13, and
+the recorder code had not changed — so CXNotes was the trigger and the machine's
+state the difference. **Root cause not yet proven**: no sample of the stuck
+processes existed. Leads: long-running coreaudiod (#5 cause B), AirPods
+`noise suppression studio` DSP active in Zoom, Meeting Copilot also on audio.
+Separately, the file log had written nothing since 2026-11-15 in that process.
+**Guard** (`services/startupWatchdog.js`): `startup-trace.log` in the session dir,
+fsync'd per step, survives a force-off. `watchAudioStartup` gives both tracks
+10 s to open (SCK's Capturing line; sox's output file); NEITHER up is the hang —
+one track down alone stays with the per-track handling. On a hang:
+`collectHangEvidence` samples our own helpers (no root; names the Core Audio call
+each is blocked in) and records coreaudiod/replayd thread counts into
+`hang-evidence/`; main stops through `stopRecording('audio-system-hang')`
+(invariant #9, auto-process skipped) and offers `killall -9 coreaudiod` via an
+admin prompt. **Check**: `services/startupWatchdog.test.js`. A guard bounds the
+blast radius; it cannot stop a coreaudiod deadlock that is not ours from spreading.
