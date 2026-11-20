@@ -28,6 +28,7 @@ if (missingPaths.length) {
 console.log('PATH:', process.env.PATH);
 
 const { Recorder, DualTrackRecorder } = require('./services/recorder');
+const { audioHangMessage } = require('./services/startupWatchdog');
 const { SlideCaptureSession, resolveSlideBinaryPath, resolveAudioSourceBundle, SLIDES_DIRNAME } = require('./services/slideCapture');
 const { CallCaptureSession, resolveCallBinaryPath } = require('./services/callCapture');
 const { runSlideOcr, writeSlidesJson } = require('./services/slideText');
@@ -903,6 +904,7 @@ function initRecorder() {
         outputDir, micDevice, systemLabel, micLabel, sckBinaryPath, meetingContext,
         slides.session, slides.options, createCallCapture()
       );
+      dualRecorder.onAudioSystemHang = handleAudioSystemHang;
       console.log(`DualTrackRecorder initialized with mic: ${micDevice}`);
     } else {
       console.warn('No mic device available - dual mode will fall back to system-only');
@@ -911,6 +913,41 @@ function initRecorder() {
   } else {
     dualRecorder = null;
   }
+}
+
+/**
+ * Neither track could open its device at start: coreaudiod has stopped
+ * answering (gotcha #26). On 2026-11-20 this froze the whole Mac 53 s later.
+ * Stop through the one stop path (invariant #9) so our helpers stop adding to
+ * the pile-up, then offer the fix that clears it without a reboot.
+ */
+async function handleAudioSystemHang({ summary } = {}) {
+  console.error('[startup] audio system hang — stopping and offering a coreaudiod restart');
+  try {
+    await stopRecording('audio-system-hang');
+  } catch (err) {
+    console.error('Stop after audio hang failed:', err.message);
+  }
+  const { message, detail } = audioHangMessage(summary);
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    message,
+    detail: summary && summary.dir ? `${detail}\n\nEvidence saved to ${summary.dir}` : detail,
+    buttons: ['Restart Audio System', 'Not Now'],
+    defaultId: 0,
+    cancelId: 1
+  });
+  if (response !== 0) return;
+  // coreaudiod runs as _coreaudiod and ignores SIGTERM when deadlocked, so it
+  // needs -9 with admin rights; launchd relaunches it within a second.
+  const proc = childSpawn('/usr/bin/osascript', [
+    '-e', 'do shell script "/usr/bin/killall -9 coreaudiod" with administrator privileges'
+  ]);
+  registerProcess(proc);
+  proc.on('exit', (code) => {
+    console.log(`[startup] coreaudiod restart exited with ${code}`);
+    if (code === 0) showNotification('Audio System Restarted', 'Try recording again.');
+  });
 }
 
 /**
@@ -2108,7 +2145,8 @@ async function stopRecording(reason = 'unspecified') {
       console.log(`System: ${(result.systemSize / (1024 * 1024)).toFixed(2)} MB`);
       console.log(`Mic: ${(result.micSize / (1024 * 1024)).toFixed(2)} MB`);
 
-      if (autoProcess) {
+      // A hang-aborted start has no audio to process (gotcha #26).
+      if (autoProcess && reason !== 'audio-system-hang') {
         processSession(result.sessionDir, result.duration).catch(err => {
           console.error('Auto-processing session failed:', err);
           showNotification('Processing Error', `Failed: ${err.message.split('\n')[0]}`, true);

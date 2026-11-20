@@ -5,6 +5,7 @@ const { checkSckAvailable, findDefaultOutputDevice } = require('../utils/audioDe
 const { repairWavHeader, measureWavPeak } = require('../utils/audioProcessing');
 const { requireBinary } = require('../utils/binaries');
 const { planCallMix, mixCallAudio } = require('./callCapture');
+const { createStartupTrace, watchAudioStartup, collectHangEvidence } = require('./startupWatchdog');
 
 /**
  * sox by ABSOLUTE path.
@@ -723,6 +724,10 @@ class DualTrackRecorder {
     this.slideCapture = slideCapture;
     this.slideOptions = slideOptions;
     this.callCapture = callCapture;
+    /** Set by main: called once if neither track opens at start (gotcha #26). */
+    this.onAudioSystemHang = null;
+    this._startupWatchdog = null;
+    this._trace = null;
     this.systemProcess = null;
     this.micProcess = null;
     this.captureMethod = null;
@@ -805,7 +810,12 @@ class DualTrackRecorder {
     });
 
     proc.stderr.on('data', (data) => {
-      console.log(`system capture stderr: ${data}`);
+      const text = String(data);
+      console.log(`system capture stderr: ${text}`);
+      // The helper prints this only after `startCapture` has returned, i.e.
+      // once coreaudiod and replayd have actually opened the stream. The
+      // startup watchdog (gotcha #26) treats it as "the system track is up".
+      if (text.includes('STATUS: Capturing system audio')) proc.cxCapturing = true;
     });
 
     return proc;
@@ -1037,6 +1047,12 @@ class DualTrackRecorder {
       'utf-8'
     );
 
+    // Breadcrumbs that survive a force-off (gotcha #26): the 2026-11-20 freeze
+    // left nothing on disk to say which step hung.
+    const trace = createStartupTrace(this.sessionDir);
+    this._trace = trace;
+    trace.mark('manifest written');
+
     // Spawn system audio process (16kHz mono — matches whisper.cpp native format)
     this._stopping = false;
     this._restartingSystem = false;
@@ -1072,6 +1088,7 @@ class DualTrackRecorder {
       this._onSystemDeath
     );
     console.log('System audio: ScreenCaptureKit');
+    trace.mark(`sck spawned pid=${this.systemProcess && this.systemProcess.pid}`);
 
     // Health check: poll until SCK produces audio. If it never does, WARN and
     // keep going — the mic track is still worth having, and killing the system
@@ -1111,9 +1128,12 @@ class DualTrackRecorder {
     this.micProcess.stderr.on('data', (data) => {
       console.log(`mic sox stderr: ${data}`);
     });
+    trace.mark(`sox spawned pid=${this.micProcess.pid} device=${this.micDevice}`);
 
     this.isRecording = true;
     this.startTime = Date.now();
+
+    this._armStartupWatchdog(trace);
 
     // Slides start LAST and cannot fail the recording. `start` reports rather
     // than throws, and the helper is a separate process, so the worst case here
@@ -1151,6 +1171,7 @@ class DualTrackRecorder {
       }
     }
 
+    trace.mark('start() returned');
     console.log(`Dual-track recording started in: ${this.sessionDir}`);
 
     return {
@@ -1163,12 +1184,58 @@ class DualTrackRecorder {
   }
 
   /**
+   * Give both tracks a deadline to open their devices (gotcha #26).
+   *
+   * Neither up by the deadline is the coreaudiod-hang signature: evidence is
+   * collected (asynchronously, every command time-boxed) and `onAudioSystemHang`
+   * is told, so main can stop through the one stop path (invariant #9) rather
+   * than this class inventing a second one. One track down alone is left to
+   * the existing per-track handling.
+   */
+  _armStartupWatchdog(trace, opts = {}) {
+    if (this._startupWatchdog) this._startupWatchdog.cancel();
+    const systemProcess = this.systemProcess;
+    const micProcess = this.micProcess;
+    const exists = (f) => { try { return fs.existsSync(f); } catch { return false; } };
+    this._startupWatchdog = watchAudioStartup({
+      isSystemUp: () => Boolean(systemProcess && systemProcess.cxCapturing),
+      isMicUp: () => exists(this.micFile),
+      isRecording: () => this.isRecording && !this._stopping,
+      onUp: ({ systemUp, micUp }) => trace.mark(`tracks up system=${systemUp} mic=${micUp}`),
+      onHang: (info) => {
+        trace.mark(`HANG: neither track opened after ${info.waitedMs}ms`);
+        console.error(`[startup] audio system hang: neither track opened after ${info.waitedMs}ms`);
+        if (this.manifest) {
+          this.manifest.startupHang = { detectedAt: new Date().toISOString(), waitedMs: info.waitedMs };
+        }
+        const helperPids = {
+          'sck-audio-capture': systemProcess && systemProcess.pid,
+          sox: micProcess && micProcess.pid
+        };
+        (opts.collect || collectHangEvidence)({ sessionDir: this.sessionDir, helperPids })
+          .then((summary) => {
+            trace.mark(`evidence collected in ${summary.dir}`);
+            if (this.manifest) this.manifest.startupHang.evidence = summary;
+            if (this.onAudioSystemHang) this.onAudioSystemHang({ ...info, summary });
+          })
+          .catch((err) => {
+            trace.mark(`evidence failed: ${err.message}`);
+            if (this.onAudioSystemHang) this.onAudioSystemHang({ ...info, summary: null });
+          });
+      },
+      ...(opts.watch || {})
+    });
+  }
+
+  /**
    * Stop dual-track recording
    *
    * @returns {Promise<{sessionDir: string, systemFile: string, micFile: string, duration: number, systemSize: number, micSize: number, manifest: object}>}
    */
   stop() {
     return new Promise((resolve, reject) => {
+      if (this._startupWatchdog) this._startupWatchdog.cancel();
+      if (this._trace) this._trace.mark('stop requested');
       if (!this.isRecording) {
         reject(new Error('Nothing is being recorded right now'));
         return;
