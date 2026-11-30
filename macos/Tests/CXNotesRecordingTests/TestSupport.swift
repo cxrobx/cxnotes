@@ -1,6 +1,6 @@
 import XCTest
 import Foundation
-import CXNotesKit
+@testable import CXNotesKit
 @testable import CXNotesRecording
 
 /// Shared fixtures for the recording tests.
@@ -39,4 +39,96 @@ func makeTempDir(_ prefix: String = "cxnotes-rec-") -> String {
 func soxOrSkip() throws -> String {
     guard let sox = BinaryResolver().resolve("sox") else { throw XCTSkip("sox not installed") }
     return sox
+}
+
+/// A helper handle the test drives: emit lines, exit with a code, and see
+/// which signals the code under test sent.
+final class FakeHelperHandle: HelperHandle, @unchecked Sendable {
+    let kind: CaptureHelperKind
+    let arguments: [String]
+    let io: HelperIO
+    private let lock = NSLock()
+    private var _signals: [String] = []
+    private var _exit: Int32?
+    private var waiters: [CheckedContinuation<Int32, Never>] = []
+    /// Exit code to report when terminated (nil = ignore SIGTERM, like a hung helper).
+    var exitOnTerminate: Int32? = 0
+    var exitOnKill: Int32? = 9
+    /// Runs on terminate, before the exit — e.g. finalise the WAV file.
+    var onTerminate: (() -> Void)?
+
+    init(kind: CaptureHelperKind, arguments: [String], io: HelperIO) {
+        self.kind = kind; self.arguments = arguments; self.io = io
+    }
+
+    var signals: [String] { lock.lock(); defer { lock.unlock() }; return _signals }
+    var exitStatus: Int32? { lock.lock(); defer { lock.unlock() }; return _exit }
+    var hasExited: Bool { exitStatus != nil }
+
+    func stdout(_ line: String) { io.onStdoutLine(line) }
+    func stderr(_ line: String) { io.onStderrLine(line) }
+
+    func exit(_ code: Int32) {
+        lock.lock()
+        if _exit != nil { lock.unlock(); return }
+        _exit = code
+        let w = waiters; waiters = []
+        lock.unlock()
+        io.onExit(code)
+        w.forEach { $0.resume(returning: code) }
+    }
+
+    func terminate() {
+        lock.lock(); _signals.append("SIGTERM"); lock.unlock()
+        guard !hasExited else { return }
+        onTerminate?()
+        if let c = exitOnTerminate { exit(c) }
+    }
+
+    func forceKill() {
+        lock.lock(); _signals.append("SIGKILL"); lock.unlock()
+        if let c = exitOnKill { exit(c) }
+    }
+
+    func waitForExit() async -> Int32 {
+        await withCheckedContinuation { c in
+            lock.lock()
+            if let e = _exit { lock.unlock(); c.resume(returning: e); return }
+            waiters.append(c)
+            lock.unlock()
+        }
+    }
+}
+
+/// A scriptable `CaptureHelpers`.
+final class FakeCaptureHelpers: CaptureHelpers, @unchecked Sendable {
+    private let lock = NSLock()
+    var available: Set<CaptureHelperKind> = Set(CaptureHelperKind.allCases)
+    var startError: Error?
+    /// Called synchronously inside `start`, after the handle exists.
+    var onStart: ((FakeHelperHandle) -> Void)?
+    var runResult: (CaptureHelperKind, [String]) -> HelperRunResult = { _, _ in
+        HelperRunResult(exitCode: 0, stdout: "", stderr: "", timedOut: false)
+    }
+    private var _started: [FakeHelperHandle] = []
+    private var _runs: [(CaptureHelperKind, [String])] = []
+
+    var started: [FakeHelperHandle] { lock.lock(); defer { lock.unlock() }; return _started }
+    var runs: [(CaptureHelperKind, [String])] { lock.lock(); defer { lock.unlock() }; return _runs }
+    func started(_ kind: CaptureHelperKind) -> [FakeHelperHandle] { started.filter { $0.kind == kind } }
+
+    func isAvailable(_ kind: CaptureHelperKind) -> Bool { available.contains(kind) }
+
+    func start(_ kind: CaptureHelperKind, arguments: [String], io: HelperIO) throws -> HelperHandle {
+        if let startError { throw startError }
+        let h = FakeHelperHandle(kind: kind, arguments: arguments, io: io)
+        lock.lock(); _started.append(h); lock.unlock()
+        onStart?(h)
+        return h
+    }
+
+    func run(_ kind: CaptureHelperKind, arguments: [String], timeout: TimeInterval?) async -> HelperRunResult {
+        lock.lock(); _runs.append((kind, arguments)); lock.unlock()
+        return runResult(kind, arguments)
+    }
 }
