@@ -194,8 +194,20 @@ final class FakeRecorder: RecorderHandle {
     }
 
     var restartResult: (Bool, String?) = (true, nil)
+    /// Whether a gated restart also moves the current part (a test holding the
+    /// result back to simulate a NEWER restart turns this off).
+    var movesPartOnRestart = true
+    /// When set, the restart's result is held until the gate opens.
+    var restartGate: AsyncGate?
     func restartSystemCapture(_ reason: String, warning: @escaping (String) -> Void) async -> (restarted: Bool, file: String?) {
         restartCalls += 1
+        if let gate = restartGate { await gate.wait() }
+        // As the real adapter: a successful restart has already moved the
+        // recorder's current part to the new file (the recorder fires
+        // `onSystemPartChange` before `restartSystemCapture` returns).
+        if restartResult.0, let file = restartResult.1, systemCaptureFile != nil, restartGate == nil || movesPartOnRestart {
+            systemCaptureFile = file
+        }
         return restartResult
     }
 
@@ -210,10 +222,15 @@ final class FakeLoginItems: LoginItemService {
     var writes: [Bool] = []
     /// The NEXT read after a write throws (registration done, verification fails).
     var failReadAfterNextWrite = false
+    /// How many reads after the next write throw (overrides the flag above).
+    var failReadsAfterNextWrite = 0
+    /// Reads that throw from now on (an unreadable OS state).
+    var failReads = 0
     private var failNextRead = false
     /// Writes after the first are refused (macOS rejecting the rollback).
     var refuseWritesAfterFirst = false
     func read() throws -> (openAtLogin: Bool, status: String) {
+        if failReads > 0 { failReads -= 1; throw CXNotesError("could not read login items") }
         if failNextRead { failNextRead = false; throw CXNotesError("could not read login items") }
         return (openAtLogin, openAtLogin ? "enabled" : "not-registered")
     }
@@ -221,6 +238,7 @@ final class FakeLoginItems: LoginItemService {
         if refuseWritesAfterFirst && !writes.isEmpty { writes.append(enabled); return }
         writes.append(enabled); openAtLogin = enabled
         if failReadAfterNextWrite { failReadAfterNextWrite = false; failNextRead = true }
+        if failReadsAfterNextWrite > 0 { failReads = failReadsAfterNextWrite; failReadsAfterNextWrite = 0 }
     }
 }
 

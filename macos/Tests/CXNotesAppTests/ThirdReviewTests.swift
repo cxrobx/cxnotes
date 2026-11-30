@@ -296,3 +296,68 @@ final class FourthReviewLoginItemTests: XCTestCase {
         XCTAssertTrue((r["error"].stringValue ?? "").contains("Login Items"), "and the user is told: \(r["error"])")
     }
 }
+
+/// Fifth review, item 6: an awaited restart's (older) result must not point
+/// the monitor back over a newer part.
+@MainActor
+final class FifthReviewRestartResultTests: XCTestCase {
+    var h: Harness!
+    override func setUp() async throws { h = Harness() }
+    override func tearDown() async throws { h.cleanup() }
+
+    func testAnOlderRestartResultNeverRetargetsOverANewerPart() async throws {
+        h.verdicts = [CaptureVerdict(verdict: "alive", confidence: "signature-detected")]
+        await h.startRecording(title: "Two restarts")
+        let dual = try XCTUnwrap(h.dual)
+        XCTAssertTrue(FS.writeText(String(repeating: "x", count: 200), to: try XCTUnwrap(dual.systemCaptureFile)))
+        await until { self.h.verifyCalls == 1 && self.h.coordinator.captureVerification?.verdict == "alive" }
+        let dir = try XCTUnwrap(dual.sessionDir)
+        let part2 = join(dir, "system.part2.wav"), part3 = join(dir, "system.part3.wav")
+        h.verdicts = [CaptureVerdict(verdict: "dead")]
+        let gate = AsyncGate()
+        dual.restartGate = gate
+        dual.movesPartOnRestart = false          // a newer restart owns the current part
+        dual.restartResult = (true, part2)
+        let confirming = Task { await h.coordinator.confirmDeadSystemSignal() }
+        await until { dual.restartCalls == 1 }
+        dual.systemCaptureFile = part3            // a newer restart already moved on…
+        dual.onSystemPartChange?(part3)
+        await drainMainQueue()
+        gate.open()                               // …then the older result returns
+        await confirming.value
+        XCTAssertEqual(h.coordinator.levelMonitor?.trackPaths["system"], part3)
+        _ = await h.coordinator.stopRecording()
+    }
+}
+
+/// Fifth review, item 7: an unreadable login-item state is not "disabled".
+@MainActor
+final class FifthReviewLoginItemTests: XCTestCase {
+    var h: Harness!
+    override func setUp() async throws { h = Harness() }
+    override func tearDown() async throws { h.cleanup() }
+
+    /// Registration went through, then neither the verification read nor the
+    /// rollback's read could see the state: the error must say so.
+    func testUnreadableStateAfterAFailedVerificationIsReported() async {
+        h.loginItems.openAtLogin = false
+        h.loginItems.failReadsAfterNextWrite = 3
+        let r = await AppBackend(coordinator: h.coordinator).updateSettings(["launchAtStartup": true])
+        XCTAssertEqual(r["success"].boolValue, false)
+        XCTAssertTrue((r["error"].stringValue ?? "").contains("Login Items"), "\(r["error"])")
+    }
+
+    /// The state before the save could not be read: a failed save must not
+    /// "restore" an enabled item to off.
+    func testAnUnreadableOriginalStateIsNeverRolledBackToOff() async {
+        h.loginItems.openAtLogin = true
+        let backend = AppBackend(coordinator: h.coordinator)
+        chmod(h.root, 0o500)
+        defer { chmod(h.root, 0o755) }
+        h.loginItems.failReads = 1                // the snapshot read fails
+        let r = await backend.updateSettings(["retentionDays": 30, "launchAtStartup": true])
+        XCTAssertEqual(r["success"].boolValue, false)
+        XCTAssertTrue(h.loginItems.openAtLogin, "an item that was on stays on")
+        XCTAssertFalse(h.loginItems.writes.contains(false), "never unregistered toward an unknown state")
+    }
+}

@@ -334,7 +334,13 @@ extension Coordinator {
         guard let dual = dualRecorder, dual.isRecording else { return }
         // The same capture method, in place — never a fallback (invariant #1).
         let restart = await dual.restartSystemCapture("no audio since the recording began", warning: { cxlog.warn($0) })
-        if restart.restarted, let file = restart.file, generation == recordingGeneration { retargetSystemTrack(file) }
+        // Only onto the recorder's CURRENT part: a newer restart may already
+        // have moved on, and this (older) result must not point the monitor
+        // back (fifth review, item 6).
+        if restart.restarted, let file = restart.file, generation == recordingGeneration,
+           dualRecorder?.systemCaptureFile == file {
+            retargetSystemTrack(file)
+        }
     }
 
     // MARK: Silence prompt (invariant #10)

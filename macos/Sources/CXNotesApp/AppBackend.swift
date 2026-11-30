@@ -337,7 +337,7 @@ public final class AppBackend: @preconcurrency SettingsBackend {
         let result = SettingsSchema.coerceSettings(patch, providerIds: LLMProviders.ids)
         let accepted = result.accepted
         // The OS login item as it was, to put back if the save fails below.
-        let loginItemBefore = c.startupLaunch.getSettings().launchAtStartup
+        let loginItemBefore = readLoginItem()
         do {
             // Verify registration before saving any of the patch, so an OS
             // failure cannot leave a stored switch claiming startup is enabled.
@@ -367,25 +367,36 @@ public final class AppBackend: @preconcurrency SettingsBackend {
         return .object((c.startupLaunch.getSettings().json.objectValue ?? [:]).merging(["success": true]) { $1 })
     }
 
+    /// The OS login item's state, or nil when it cannot be read. "Unreadable"
+    /// is not "disabled": treating it as false skipped a needed rollback, or
+    /// unregistered an item that had been on (fifth review, item 7).
+    func readLoginItem() -> Bool? {
+        let state = c.startupLaunch.getSettings()
+        guard state.launchAtStartupAvailable, state.launchAtStartupStatus != "error" else { return nil }
+        return state.launchAtStartup
+    }
+
+    static let loginItemUnverified =
+        " Launch on startup could not be confirmed as it was — check System Settings › General › Login Items."
+
     /// Put the OS login item back after a save that did not reach the disk.
-    /// Returns "" when the item is as it was, else a sentence to append to the
-    /// reported error: if macOS refuses the rollback too, the user must hear
-    /// that the login item and the settings now disagree, not just that the
-    /// save failed (fourth review, item 8).
+    /// Returns "" when the item is known to be as it was, else a sentence to
+    /// append to the reported error, so a mismatch between the login item and
+    /// the settings is never silent (fourth review, item 8). Never changes the
+    /// item toward a state that could not be read.
     @discardableResult
-    func restoreLoginItem(_ enabled: Bool) -> String {
-        guard c.startupLaunch.available, c.startupLaunch.getSettings().launchAtStartup != enabled else { return "" }
-        do {
-            try c.startupLaunch.setEnabled(enabled)
-            if c.startupLaunch.getSettings().launchAtStartup == enabled { return "" }
-        } catch {
-            c.error("Could not restore launch on startup after a failed save: \(error.localizedDescription)")
-        }
-        return " Launch on startup could not be put back as it was — check System Settings › General › Login Items."
+    func restoreLoginItem(_ before: Bool?) -> String {
+        guard c.startupLaunch.available else { return "" }
+        guard let before else { return Self.loginItemUnverified }
+        guard let now = readLoginItem() else { return Self.loginItemUnverified }
+        if now == before { return "" }
+        do { try c.startupLaunch.setEnabled(before) }
+        catch { c.error("Could not restore launch on startup after a failed save: \(error.localizedDescription)") }
+        return readLoginItem() == before ? "" : Self.loginItemUnverified
     }
 
     public func resetSettings() async -> JSONValue {
-        let loginItemBefore = c.startupLaunch.getSettings().launchAtStartup
+        let loginItemBefore = readLoginItem()
         do {
             if c.startupLaunch.available { try c.startupLaunch.setEnabled(SettingsStore.launchAtStartupDefault) }
             guard c.store.clear() else {
