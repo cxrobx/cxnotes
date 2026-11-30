@@ -130,7 +130,15 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     /// the meeting window exists. Exiting on the first miss would mean the
     /// sessions most worth capturing are the ones that capture nothing.
     func start() async throws {
-        try prepareOutputDirectory()
+        // A kill that won the race with the helper's last check: create no
+        // output after the exit has been reported (sixth review, item 3).
+        guard !stopped else { return }
+        let prepared: Bool = try abandonLock.withLock {
+            if _abandoned { return false }
+            try prepareOutputDirectory()
+            return true
+        }
+        guard prepared else { return }
         if claimResolve() {
             await attachIfPossible()
             releaseResolve()
@@ -238,9 +246,24 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     }
 
     /// Set by `abandon()` before anything else; every write path checks it.
+    ///
+    /// The same lock is held for each WRITE (a slide file, its CSV row, a
+    /// speaker row) — only the write, never the JPEG encoding — so a check
+    /// and the write it guards are one step. A kill therefore waits for at
+    /// most one small file write, and nothing lands after the kill's exit
+    /// (sixth review, item 2).
     private let abandonLock = NSLock()
     private var _abandoned = false
     private var abandoned: Bool { abandonLock.withLock { _abandoned } }
+
+    /// Run `write` only if not abandoned, atomically with that check.
+    @discardableResult
+    private func writeUnlessAbandoned(_ write: () -> Void) -> Bool {
+        abandonLock.lock(); defer { abandonLock.unlock() }
+        if _abandoned { return false }
+        write()
+        return true
+    }
 
     /// SIGKILL: stop everything without waiting and without flushing.
     ///
@@ -317,7 +340,8 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 self.lastSpeakerLine = joined
                 // Throwing API: the legacy `write(_:)` raises on a full disk,
                 // which in-process would abort the app. A lost row is not.
-                try? handle.write(contentsOf: Data("\(offsetMs),\(mode),\"\(joined.replacingOccurrences(of: "\"", with: "'"))\"\n".utf8))
+                let line = Data("\(offsetMs),\(mode),\"\(joined.replacingOccurrences(of: "\"", with: "'"))\"\n".utf8)
+                self.writeUnlessAbandoned { try? handle.write(contentsOf: line) }
             }
         }
     }
@@ -504,25 +528,32 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         let name = String(format: "slide-%03d-%08d.jpg", slideIndex, offsetMs)
         let path = (settings.outputDirectory as NSString).appendingPathComponent(name)
 
-        do {
-            try ciContext.writeJPEGRepresentation(
-                of: scaled,
-                to: URL(fileURLWithPath: path),
-                colorSpace: CGColorSpaceCreateDeviceRGB(),
-                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: settings.jpegQuality]
-            )
-        } catch {
-            sink.stderr("WARNING: could not write \(name): \(error.localizedDescription)")
+        // Encode in memory first (the slow part, outside the lock)…
+        guard let jpeg = ciContext.jpegRepresentation(
+            of: scaled,
+            colorSpace: CGColorSpaceCreateDeviceRGB(),
+            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: settings.jpegQuality]
+        ) else {
+            sink.stderr("WARNING: could not encode \(name)")
             return
         }
 
         let mode = currentResolution?.mode ?? "unknown"
         let source = (currentResolution?.describedTitle ?? "").replacingOccurrences(of: "\"", with: "'")
         let row = "\(offsetMs),\(name),\(Int(scaled.extent.width)),\(Int(scaled.extent.height)),\(mode),\"\(source)\"\n"
-        // Throwing API (see the speaker rows): a full disk loses the row, not the app.
-        // Re-checked: a kill can land while the JPEG was being encoded.
-        guard !abandoned else { return }
-        try? csvHandle?.write(contentsOf: Data(row.utf8))
+        // …then write the file AND its row as one step against a kill.
+        var wrote = false
+        let allowed = writeUnlessAbandoned {
+            do {
+                try jpeg.write(to: URL(fileURLWithPath: path))
+                // Throwing API (see the speaker rows): a full disk loses the row, not the app.
+                try? csvHandle?.write(contentsOf: Data(row.utf8))
+                wrote = true
+            } catch {
+                sink.stderr("WARNING: could not write \(name): \(error.localizedDescription)")
+            }
+        }
+        guard allowed, wrote else { return }
 
         slideIndex += 1
         sink.stderr("STATUS: kept \(name) (\(mode))")
