@@ -104,7 +104,8 @@ final class FakeUI: AppUI {
     func moveToTrash(_ path: String) throws { trashed.append(path) }
     func chooseDirectory(title: String, defaultPath: String?, button: String) async -> String? { nil }
     func openSettingsWindow() {}
-    func applyGlass(_ transparency: Double) {}
+    var glassApplied: [Double] = []
+    func applyGlass(_ transparency: Double) { glassApplied.append(transparency) }
     func registerMarkerHotKey(_ handler: @escaping () -> Void) -> Bool { hotKeyRegistered = true; return true }
     func unregisterMarkerHotKey() { hotKeyRegistered = false }
 }
@@ -112,20 +113,49 @@ final class FakeUI: AppUI {
 /// A recorder that records nothing, with a session directory on disk.
 final class FakeRecorder: RecorderHandle {
     let isDual: Bool
-    var isRecording = false
+    // The counters and the recording flag are touched by the recorder's async
+    // methods (global executor) while tests poll them; locked so the Thread
+    // Sanitizer run is clean.
+    private let stateLock = NSLock()
+    private var _isRecording = false
+    private var _startCalls = 0
+    private var _stopCalls = 0
+    private var _restartCalls = 0
+    private var _silentMarks = 0
+    var isRecording: Bool {
+        get { stateLock.withLock { _isRecording } }
+        set { stateLock.withLock { _isRecording = newValue } }
+    }
+    var startCalls: Int {
+        get { stateLock.withLock { _startCalls } }
+        set { stateLock.withLock { _startCalls = newValue } }
+    }
+    var stopCalls: Int {
+        get { stateLock.withLock { _stopCalls } }
+        set { stateLock.withLock { _stopCalls = newValue } }
+    }
+    var restartCalls: Int {
+        get { stateLock.withLock { _restartCalls } }
+        set { stateLock.withLock { _restartCalls = newValue } }
+    }
+    var silentMarks: Int {
+        get { stateLock.withLock { _silentMarks } }
+        set { stateLock.withLock { _silentMarks = newValue } }
+    }
     var sessionDir: String?
     var systemCaptureFile: String?
     var micFile: String?
     var startTime: Double?
     var onSystemPartChange: ((String) -> Void)?
     var onAudioSystemHang: ((AudioHang) -> Void)?
-    var startCalls = 0
-    var stopCalls = 0
-    var restartCalls = 0
     var startError: Error?
     /// When set, `start()` waits on it — holds the awaited start open.
     var startGate: AsyncGate?
     var stopDelayNs: UInt64 = 0
+    /// When set, `stop()` waits on it AFTER flipping `isRecording` — holds the
+    /// stop drain open with the recorder already reporting "not recording",
+    /// the worst case for anything that only checks `isRecording`.
+    var stopGate: AsyncGate?
     let root: String
 
     init(isDual: Bool, root: String) { self.isDual = isDual; self.root = root }
@@ -151,6 +181,7 @@ final class FakeRecorder: RecorderHandle {
     func stop() async throws -> RecorderStopInfo {
         stopCalls += 1
         isRecording = false
+        if let gate = stopGate { await gate.wait() }
         if stopDelayNs > 0 { try? await Task.sleep(nanoseconds: stopDelayNs) }
         return isDual ? RecorderStopInfo(sessionDir: sessionDir, duration: 60_000, systemSize: 1, micSize: 1)
                       : RecorderStopInfo(filepath: systemCaptureFile, duration: 60_000, size: 1)
@@ -164,7 +195,6 @@ final class FakeRecorder: RecorderHandle {
 
     func durationMs() -> Double { 61_000 }
     func trackStatuses() -> [String: String] { ["system": "recording", "mic": "recording"] }
-    var silentMarks = 0
     func markSystemSilent() { silentMarks += 1 }
     func cleanup() { isRecording = false }
 }
@@ -182,6 +212,8 @@ final class Harness {
     let root: String
     let store: SettingsStore
     let ui = FakeUI()
+    /// Whether each blocking host probe ran on the main thread.
+    let probeThreads = ThreadLog()
     let scheduler = ManualScheduler()
     let loginItems = FakeLoginItems()
     var recordersMade: [(isDual: Bool, recorder: FakeRecorder)] = []
@@ -243,10 +275,10 @@ final class Harness {
             verifyWhisper: { WhisperStatus(installed: false, error: "not installed") },
             providerAvailability: { [unowned self] in MainActor.assumeIsolated { self.providers } },
             checkSck: { SckStatus(available: true, permitted: true, reason: nil) },
-            verifyInputDevice: { _ in true },
-            findDefaultMicrophone: { "Built-in Microphone" },
-            listInputDevices: { [] },
-            pmsetAssertions: { nil },
+            verifyInputDevice: { [probeThreads] _ in probeThreads.append(Thread.isMainThread); return true },
+            findDefaultMicrophone: { [probeThreads] in probeThreads.append(Thread.isMainThread); return "Built-in Microphone" },
+            listInputDevices: { [probeThreads] in probeThreads.append(Thread.isMainThread); return [] },
+            pmsetAssertions: { [probeThreads] in probeThreads.append(Thread.isMainThread); return nil },
             companionProvider: { nil })
         return AppEnvironment(
             store: store, ui: ui, scheduler: scheduler, services: services, host: host, paths: AppPaths(home: root),
@@ -338,4 +370,12 @@ final class AsyncGate: @unchecked Sendable {
 @MainActor
 func until(_ condition: @MainActor () -> Bool) async {
     for _ in 0..<1000 where !condition() { try? await Task.sleep(nanoseconds: 2_000_000) }
+}
+
+
+final class ThreadLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _all: [Bool] = []
+    func append(_ onMain: Bool) { lock.lock(); _all.append(onMain); lock.unlock() }
+    var all: [Bool] { lock.lock(); defer { lock.unlock() }; return _all }
 }

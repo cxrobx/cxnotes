@@ -156,8 +156,10 @@ extension Coordinator {
             // which is a large part of why silent recordings were filed as
             // successes; here it lands in the manifest the badge, panel and
             // note header read from.
-            let systemPeak = services.measureWavPeak(systemFile)
-            let micPeak = services.measureWavPeak(micFile)
+            // Full-file scans: off the main thread (second review, item 5).
+            let measure = services.measureWavPeak
+            let systemPeak = await offMain { measure(systemFile) }
+            let micPeak = await offMain { measure(micFile) }
             manifest["tracks"]["system"]["silent"] = .bool(systemPeak?.silent ?? false)
             manifest["tracks"]["system"]["peak"] = systemPeak.map { .number(Double($0.peak)) } ?? .null
             manifest["tracks"]["mic"]["silent"] = .bool(micPeak?.silent ?? false)

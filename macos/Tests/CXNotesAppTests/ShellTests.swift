@@ -204,6 +204,17 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(reset["success"].boolValue, false)
     }
 
+    /// A reset applies the restored defaults to the running app, like a save.
+    func testResetReappliesTheDefaultsToTheRunningApp() async {
+        let backend = AppBackend(coordinator: h.coordinator)
+        _ = await backend.updateSettings(["windowTransparency": 0.9])
+        h.ui.glassApplied.removeAll()
+        let r = await backend.resetSettings()
+        XCTAssertEqual(r["success"].boolValue, true)
+        XCTAssertEqual(h.ui.glassApplied.last ?? -1, SettingsStore.transparencyDefault, accuracy: 0.0001,
+                       "the windows re-tint to the default dial without a relaunch")
+    }
+
     func testRejectedValuesLeaveTheStoredOneAlone() async {
         let backend = AppBackend(coordinator: h.coordinator)
         _ = await backend.updateSettings(["calendarSource": "gmail", "slideCaptureEnabled": "yes", "retentionDays": 14])

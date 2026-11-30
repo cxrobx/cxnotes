@@ -63,6 +63,12 @@ public final class Coordinator {
     /// if it still names the current recording — a verdict about one meeting
     /// must never mark, restart or stop the next one.
     var recordingGeneration = 0
+    /// The device answers `initRecorder()` builds from, resolved OFF the main
+    /// thread (`system_profiler` can take seconds, and twice that when it
+    /// retries). The start path refreshes them just before building; other
+    /// callers reuse the last answer instead of probing on the main thread
+    /// (second review, item 5).
+    var resolvedRecorderInputs = RecorderInputs()
     var activeMarkers: [Marker] = []
     var latestTrackHealth: [String: TrackHealth] = [:]
     var trackGrowth: [String: TrackGrowth] = [:]
@@ -142,6 +148,18 @@ public final class Coordinator {
     }
 
     /// Is any recording currently active?
+    /// May the recorders be rebuilt or a new recording begin? No while a
+    /// recording is live, starting, OR still draining after a stop.
+    /// `isRecordingActive()` deliberately turns false the moment a stop begins
+    /// (the resume logic relies on that), but the old recorder can take 10 s or
+    /// more to drain; rebuilding during that window, or starting a second
+    /// recording, orphaned the first one's sox and stream (second review,
+    /// item 1). Use this for every `initRecorder()` gate.
+    public func isRecorderBusy() -> Bool {
+        stopInProgress || startInProgress || isRecordingActive()
+            || (recorder?.isRecording ?? false) || (dualRecorder?.isRecording ?? false)
+    }
+
     public func isRecordingActive() -> Bool {
         if stopFlipped { return false }
         if startInProgress { return true }

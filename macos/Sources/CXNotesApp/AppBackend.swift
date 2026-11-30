@@ -239,7 +239,8 @@ public final class AppBackend: @preconcurrency SettingsBackend {
     // MARK: Audio
 
     public func listInputDevices() async -> JSONValue {
-        .array(c.host.listInputDevices().map {
+        let host = c.host
+        return .array(await c.offMain { host.listInputDevices() }.map {
             ["name": .string($0.name), "channels": .number(Double($0.channels)), "sampleRate": .string($0.sampleRate),
              "transport": .string($0.transport), "isDefault": .bool($0.isDefault)]
         })
@@ -263,7 +264,7 @@ public final class AppBackend: @preconcurrency SettingsBackend {
         }
 
         if c.recordingMode == "dual" {
-            if let mic = c.resolveMicDevice() { check("Microphone", true, "Mic device: \(mic)") }
+            if let mic = await c.refreshRecorderInputs().mic { check("Microphone", true, "Mic device: \(mic)") }
             else { check("Microphone", false, "No microphone detected. Check System Preferences > Sound.") }
         }
 
@@ -364,7 +365,16 @@ public final class AppBackend: @preconcurrency SettingsBackend {
                 return Self.fail(message)
             }
             try c.startupLaunch.initialise()
-            if !c.isRecordingActive() { c.initRecorder() }
+            // Apply the restored defaults to the running app exactly as a save
+            // would — glass, detector, suggester, vault profile, recorder.
+            // Clearing the store alone left the live windows, detector and
+            // suggester in their old state until a relaunch (inherited from
+            // main.js; second review, item 14).
+            let restored = ["meetingDetectionEnabled", "calendarSuggestionsEnabled", "calendarSource",
+                            "windowTransparency", "vaultProfile", "silenceAutoStopEnabled", "silenceAutoStopMinutes"]
+            var defaults: [String: JSONValue] = [:]
+            for key in restored { defaults[key] = c.store.get(key) }
+            c.applySettingsSideEffects(defaults)
             return Self.ok()
         } catch {
             c.error("IPC settings:reset failed: \(error.localizedDescription)")
@@ -503,7 +513,7 @@ extension Coordinator {
 
         // Reinitialising mid-recording would orphan the live captures, so it is
         // deferred to the next start (invariant #11).
-        if !isRecordingActive() { initRecorder() }
-        else { log("settings:update — skipping initRecorder() while a recording is active") }
+        if !isRecorderBusy() { initRecorder() }
+        else { log("settings:update — skipping initRecorder() while a recording is active, starting or stopping") }
     }
 }

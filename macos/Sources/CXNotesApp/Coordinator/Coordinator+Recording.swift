@@ -22,8 +22,45 @@ public struct StopOutcome: Equatable, Sendable {
 extension Coordinator {
     // MARK: initRecorder
 
+    /// Run blocking host work (a `system_profiler`/`pmset` child, a full-file
+    /// scan) on a background thread and await it, so the main thread — the
+    /// menu bar, the panel, every window — never waits on it.
+    nonisolated func offMain<T>(_ work: @escaping () -> T) async -> T {
+        let box = UncheckedBox(work)
+        return await Task.detached(priority: .userInitiated) { box.value() }.value
+    }
+
+    /// Resolve the mic device and slide source hint off the main thread, and
+    /// remember them for `initRecorder()`.
+    @discardableResult
+    func refreshRecorderInputs() async -> RecorderInputs {
+        let host = self.host
+        let saved = store.string("micDevice").flatMap { $0.isEmpty ? nil : $0 }
+        let dual = recordingMode == "dual"
+        let slides = store.bool("slideCaptureEnabled")
+        let probed = await offMain { () -> (savedOK: Bool, def: String?, pmset: String?) in
+            let savedOK = dual ? saved.map { host.verifyInputDevice($0) } ?? false : false
+            let def = dual && !savedOK ? host.findDefaultMicrophone() : nil
+            return (savedOK, def, dual && slides ? host.pmsetAssertions() : nil)
+        }
+        var inputs = RecorderInputs()
+        if let saved, probed.savedOK { inputs.mic = saved }
+        else {
+            if let saved, dual { warn("Saved mic device \"\(saved)\" not available (disconnected?), falling back to default") }
+            if let def = probed.def { log("Using default microphone: \(def)"); inputs.mic = def }
+        }
+        if dual && slides {
+            let resolved = SlideCapture.resolveAudioSourceBundle(assertions: probed.pmset)
+            log("Slide capture: source hint — \(resolved.why)\(resolved.sourceBundle.map { " (\($0))" } ?? "")")
+            inputs.slideSourceBundle = resolved.sourceBundle
+        }
+        resolvedRecorderInputs = inputs
+        return inputs
+    }
+
     /// Resolve the mic device name to use: the saved one if it is still
-    /// connected, else the default input.
+    /// connected, else the default input. Blocking — call via `offMain` or use
+    /// `refreshRecorderInputs()`.
     func resolveMicDevice() -> String? {
         if let saved = store.string("micDevice"), !saved.isEmpty {
             if host.verifyInputDevice(saved) { return saved }
@@ -70,9 +107,11 @@ extension Coordinator {
         log("Recorder ready, writing to \(outputDir)")
 
         if recordingMode == "dual" {
-            if let mic = resolveMicDevice() {
+            // Never probes here: `refreshRecorderInputs()` (awaited by the
+            // start path just before this runs) resolved them off-main.
+            if let mic = resolvedRecorderInputs.mic {
                 config.micDevice = mic
-                config.slideSourceBundle = slideSourceBundle()
+                config.slideSourceBundle = resolvedRecorderInputs.slideSourceBundle
                 // The hang callback is wired at start, with that recording's
                 // generation (see `startRecordingWithContext`).
                 dualRecorder = env.makeRecorder(config, true)
@@ -202,17 +241,21 @@ extension Coordinator {
     /// rich context drives the skeleton.
     public func startRecordingWithContext(_ context: CXNotesFiling.MeetingContext, trigger: String = "unspecified") async {
         log("[Recording] start requested: trigger=\(trigger), mode=\(recordingMode), mic=\"\(store.string("micDevice") ?? "default")\", title=\"\(context.title)\"")
-        store.set("meetingContext", context.flatJSON)
 
-        // Reinitialise so the recorder picks up the new context. Guarded by
-        // the caller paths, which never reach here mid-recording — and a start
-        // still in flight counts as recording (invariant #11).
-        if isRecordingActive() {
-            warn("[Recording] start ignored — a recording is already running or starting")
+        // A start still in flight, a live recording, AND a stop still draining
+        // all count (invariant #11, second review item 1). Checked before the
+        // context is saved, so a refused start cannot overwrite the live
+        // meeting's context either.
+        if isRecorderBusy() {
+            warn("[Recording] start ignored — a recording is running, starting or still stopping")
             return
         }
+        store.set("meetingContext", context.flatJSON)
         // Claimed before the first await, so concurrent starts are impossible.
         startInProgress = true
+        // Fresh device answers for this recording, resolved off-main.
+        await refreshRecorderInputs()
+        // Reinitialise so the recorder picks up the new context.
         defer { startInProgress = false }
         recordingGeneration += 1
         let generation = recordingGeneration
@@ -404,4 +447,11 @@ extension String {
         while let last = s.unicodeScalars.last, CharacterSet.whitespacesAndNewlines.contains(last) { s.unicodeScalars.removeLast() }
         return s
     }
+}
+
+
+/// What `initRecorder()` builds the recorders from that needs a device probe.
+struct RecorderInputs: Equatable {
+    var mic: String?
+    var slideSourceBundle: String?
 }

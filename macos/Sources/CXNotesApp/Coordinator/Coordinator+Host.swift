@@ -54,10 +54,15 @@ extension Coordinator {
         out("\nChecking microphone...")
         let mode = recordingMode
         let configured = mode == "dual" ? store.string("micDevice").flatMap { $0.isEmpty ? nil : $0 } : nil
+        let host = self.host
+        let probed = await offMain { () -> (verifies: Bool, def: String?) in
+            (configured.map { host.verifyInputDevice($0) } ?? false,
+             mode == "dual" && configured == nil ? host.findDefaultMicrophone() : nil)
+        }
         let mic = Dependencies.resolveMicrophone(
             mode: mode, configuredDevice: configured,
-            deviceVerifies: configured.map { host.verifyInputDevice($0) } ?? false,
-            defaultDeviceName: mode == "dual" && configured == nil ? host.findDefaultMicrophone() : nil)
+            deviceVerifies: probed.verifies,
+            defaultDeviceName: probed.def)
         status.mic = mic.ok
         out(mic.detail)
 
@@ -156,6 +161,7 @@ extension Coordinator {
             self.error("Could not configure launch on startup: \(error.localizedDescription)")
         }
 
+        await refreshRecorderInputs()
         initRecorder()
         let deps = await checkDependencies()
         updateTrayMenu()

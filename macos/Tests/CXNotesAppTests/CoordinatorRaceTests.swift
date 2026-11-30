@@ -46,6 +46,40 @@ final class CoordinatorRaceTests: XCTestCase {
         XCTAssertEqual(h.recordersMade.filter(\.isDual).map(\.recorder.startCalls).reduce(0, +), 1)
     }
 
+    // MARK: review 2, #1 — the stop drain still counts as busy
+
+    func testAStartOrSettingsSaveDuringTheStopDrainNeitherRebuildsNorStarts() async {
+        await h.startRecording(title: "Draining")
+        let original = h.dual!
+        let gate = AsyncGate()
+        original.stopGate = gate
+        let stopping = Task { await h.coordinator.stopRecording() }
+        await until { original.stopCalls == 1 }
+        XCTAssertFalse(h.coordinator.isRecordingActive(), "the drain reads as not-recording (the resumes rely on it)")
+        XCTAssertTrue(h.coordinator.isRecorderBusy(), "…but the recorder is still busy")
+        let made = h.recordersMade.count
+        h.coordinator.applySettingsSideEffects(["systemLabel": "Them"])
+        await h.startRecording(title: "Too soon")
+        XCTAssertEqual(h.recordersMade.count, made, "no initRecorder() while the old recorder drains")
+        XCTAssertEqual(h.coordinator.storedMeetingContext.title, "Draining", "a refused start does not overwrite the context")
+        gate.open()
+        _ = await stopping.value
+        XCTAssertFalse(h.coordinator.isRecorderBusy())
+    }
+
+    // MARK: review 2, #5 — blocking host probes never run on the main thread
+
+    func testDeviceProbesRunOffTheMainThread() async {
+        h.store.set("micDevice", "USB Mic")
+        h.store.set("slideCaptureEnabled", true)
+        await h.startRecording(title: "Probe threads")
+        _ = await AppBackend(coordinator: h.coordinator).listInputDevices()
+        _ = await h.coordinator.checkDependencies()
+        XCTAssertFalse(h.probeThreads.all.isEmpty, "the probes ran")
+        XCTAssertFalse(h.probeThreads.all.contains(true), "no system_profiler/pmset probe on the main thread")
+        _ = await h.coordinator.stopRecording()
+    }
+
     // MARK: #9 — a verdict from one recording never acts on the next
 
     func testAProbeVerdictFromThePreviousRecordingIsIgnored() async throws {
