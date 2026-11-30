@@ -33,15 +33,19 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 # the tray template images and the app icon.
 cp "$ROOT/setup-packaged.sh" "$APP/Contents/Resources/setup-packaged.sh"
 cp "$ROOT/assets/trayIconTemplate.png" "$ROOT/assets/trayIconTemplate@2x.png" "$APP/Contents/Resources/"
-if [ ! -f "$ROOT/assets/icon.icns" ] && command -v iconutil >/dev/null; then
+# The icon is generated straight into the bundle (a checked-in
+# assets/icon.icns, if someone made one with make-icon.py, wins).
+if [ -f "$ROOT/assets/icon.icns" ]; then
+  cp "$ROOT/assets/icon.icns" "$APP/Contents/Resources/icon.icns"
+elif command -v iconutil >/dev/null; then
   ICONSET="$(mktemp -d)/icon.iconset"; mkdir -p "$ICONSET"
   for s in 16 32 128 256 512; do
     sips -z $s $s "$ROOT/assets/icon.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
     sips -z $((s*2)) $((s*2)) "$ROOT/assets/icon.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
   done
-  iconutil -c icns "$ICONSET" -o "$ROOT/assets/icon.icns"
+  iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/icon.icns"
+  rm -rf "$(dirname "$ICONSET")"
 fi
-[ -f "$ROOT/assets/icon.icns" ] && cp "$ROOT/assets/icon.icns" "$APP/Contents/Resources/icon.icns"
 
 IDENTITY="${CXNOTES_SIGN_IDENTITY:-}"
 if [ -z "$IDENTITY" ]; then

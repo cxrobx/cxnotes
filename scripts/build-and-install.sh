@@ -15,8 +15,20 @@ EXE="$APP_DST/Contents/MacOS/CXNotes"
 LAUNCH=1
 [ "${1:-}" = "--no-launch" ] && LAUNCH=0
 
-if pgrep -f 'sox -t coreaudio' >/dev/null || [ -n "$(find "$HOME/Library/Application Support/CXNotes" -maxdepth 1 -name recording.lock -mmin -1 2>/dev/null)" ]; then
-  echo "[build-and-install] A recording is in flight (sox is capturing). Stop it first." >&2
+# In flight = sox is capturing the mic (dual-track) OR the app holds a WAV
+# open. System audio is captured in-process since the native port, so a
+# system-only recording has no sox and no helper process to look for; an open
+# .wav file handle is the one sign both modes share.
+in_flight() {
+  pgrep -f 'sox -t coreaudio' >/dev/null && return 0
+  local app
+  for app in $(pgrep -f 'CXNotes.app/Contents/MacOS/CXNotes$'); do
+    lsof -p "$app" 2>/dev/null | grep -q '\.wav$' && return 0
+  done
+  return 1
+}
+if in_flight; then
+  echo "[build-and-install] A recording is in flight. Stop it first." >&2
   exit 1
 fi
 
