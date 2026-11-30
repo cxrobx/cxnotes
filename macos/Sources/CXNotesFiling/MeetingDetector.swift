@@ -33,6 +33,10 @@ public final class MeetingDetector: @unchecked Sendable {
     public static let pollInterval: TimeInterval = 10
     public static let missThreshold = 3
     public static let enricherTimeout: TimeInterval = 0.5
+    /// Browser processes whose mic assertion means a browser call. `zen` is
+    /// the Firefox-based Zen browser (its process is `zen`, so `firefox` never
+    /// matched it); word-bounded so it cannot match inside another name.
+    public static let browserProcessPattern = #"Google Chrome Helper|Safari|firefox|\bzen\b|Arc Helper|Brave Browser Helper"#
 
     public typealias Enricher = @Sendable () async -> CalendarEvent?
     public typealias Probe = @Sendable (_ assertions: String) async -> Bool
@@ -99,7 +103,7 @@ public final class MeetingDetector: @unchecked Sendable {
         // generic. A stale invite tab or pre-join lobby holds no mic assertion.
         self.detectMeet = { assertions in
             MeetingDetector.assertionMatches(
-                assertions, process: JSRegex("Google Chrome Helper|Safari|firefox|Arc Helper|Brave Browser Helper", .caseInsensitive))
+                assertions, process: JSRegex(Self.browserProcessPattern, .caseInsensitive))
         }
     }
 

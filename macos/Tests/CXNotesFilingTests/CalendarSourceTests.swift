@@ -8,14 +8,24 @@ private func iso(_ s: String) -> Date { JSDate.parse(s)! }
 /// Canned rows in, recorded SQL out — the Swift stand-in for the JS fake spawn.
 final class FakeQuery: @unchecked Sendable {
     let result: SQLiteReader.Result
+    /// What the Google Calendar query answers (`gcal_events`).
+    let gcalResult: SQLiteReader.Result
+    /// The invite query (`calendar_events`).
     let sql = Box<String>()
-    init(_ result: SQLiteReader.Result) { self.result = result }
-    var runner: CxmailCalendarSource.QueryRunner { { [self] _, sql in self.sql.set(sql); return self.result } }
+    let gcalSQL = Box<String>()
+    init(_ result: SQLiteReader.Result, gcal: SQLiteReader.Result = .rows([])) { self.result = result; self.gcalResult = gcal }
+    var runner: CxmailCalendarSource.QueryRunner {
+        { [self] _, sql in
+            if sql.contains("FROM gcal_events") { self.gcalSQL.set(sql); return self.gcalResult }
+            self.sql.set(sql); return self.result
+        }
+    }
 }
 
 func makeCxmail(rows: [[String: JSONValue]] = [], result: SQLiteReader.Result? = nil, available: Bool = true,
-                minConfidence: JSONValue = 0.7, now: Date? = nil) -> (CxmailCalendarSource, FakeQuery) {
-    let q = FakeQuery(result ?? .rows(rows))
+                minConfidence: JSONValue = 0.7, now: Date? = nil,
+                gcal: SQLiteReader.Result = .rows([])) -> (CxmailCalendarSource, FakeQuery) {
+    let q = FakeQuery(result ?? .rows(rows), gcal: gcal)
     let fixedNow = now
     let src = CxmailCalendarSource(dbPath: "/fake/cxmail.db", getMinConfidence: { minConfidence },
                                    fileExists: { _ in available }, runQuery: q.runner,

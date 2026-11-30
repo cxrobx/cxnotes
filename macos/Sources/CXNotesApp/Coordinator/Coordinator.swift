@@ -104,6 +104,7 @@ public final class Coordinator {
     var cachedUpcomingMeetings: [CalendarEvent] = []
     var currentDetection: Detection?
     var pendingPreRecordContext: MeetingContextDraft?
+    var preRecordPrefillInFlight = false
     var meetingBannerTimer: AppTimer?
     var meetingBannerOpen = false
 

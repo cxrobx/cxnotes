@@ -595,6 +595,17 @@ final class MeetingDetectorTests: XCTestCase {
         XCTAssertFalse(none)
     }
 
+    /// Zen (Firefox-based) runs as `zen`, which `firefox` never matched.
+    func testAZenBrowserCallIsABrowserCall() async {
+        let d = MeetingDetector(scheduler: ManualScheduler(), runPmset: { "" }, pgrepCptHost: { false })
+        let zen = "   pid 777(zen): [0x0004] 00:03:00 PreventUserIdleSystemSleep named: \"WebRTC microphone\""
+        let zenHit = await d.detectMeet(zen)
+        XCTAssertTrue(zenHit)
+        let notZen = "   pid 778(Zenith Tool): [0x0005] 00:03:00 PreventUserIdleSystemSleep named: \"AudioIn\""
+        let notZenHit = await d.detectMeet(notZen)
+        XCTAssertFalse(notZenHit, "word-bounded: another app whose name starts with zen is not Zen")
+    }
+
     func testStartPollsImmediatelyAndStopClearsState() async {
         let sched = ManualScheduler()
         let d = MeetingDetector(scheduler: sched, runPmset: { "" }, pgrepCptHost: { false })

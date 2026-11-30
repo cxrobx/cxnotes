@@ -106,6 +106,34 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
             "ORDER BY dtstart ASC LIMIT 100;"
     }
 
+    /// cxmail's synced Google Calendar (`gcal_events`), mapped onto the invite
+    /// columns so one normaliser handles both. Google is the calendar of
+    /// record: reschedules and cancellations land here, and meetings with no
+    /// emailed invite (made in Calendar, or on another account) exist ONLY
+    /// here. Cancelled rows are fetched so they can retire the invite rows of
+    /// the same meeting. A Meet link stands in for an empty location so the
+    /// join URL is found (`extractJoinUrl` reads location first).
+    func gcalSQL(withinOneDay: Bool) -> String {
+        "SELECT 'gcal-' || id AS id, ical_uid AS event_uid, summary, description, " +
+            "coalesce(nullif(location, ''), hangout_link) AS location, dtstart, dtend, organizer_name, organizer_email, " +
+            "upper(coalesce(status, '')) AS status, NULL AS method, self_response_status AS rsvp_status, " +
+            "'gcal' AS source, 1 AS confidence, NULL AS raw_ics, coalesce(updated, created_at) AS created_at, " +
+            "attendees_json FROM gcal_events " +
+            "WHERE datetime(dtstart) >= datetime('now', '-1 day') " +
+            (withinOneDay ? "AND datetime(dtstart) <= datetime('now', '+1 day') " : "") +
+            "ORDER BY dtstart ASC LIMIT 300;"
+    }
+
+    /// Invite rows plus Google Calendar rows. The Google table is newer than
+    /// the invite table, so its absence (an older cxmail) or a failed read
+    /// leaves the invite result exactly as before rather than failing it.
+    func fetchRows(current: Bool) async -> SQLiteReader.Result {
+        let invites = await runQuery(dbPath, current ? currentSQL() : upcomingSQL())
+        guard case .rows(let inviteRows) = invites else { return invites }
+        guard case .rows(let gcalRows) = await runQuery(dbPath, gcalSQL(withinOneDay: current)) else { return invites }
+        return .rows(inviteRows + gcalRows)
+    }
+
     // MARK: Pure helpers
 
     /// A bare date (YYYY-MM-DD) is an all-day event.
@@ -226,6 +254,23 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
         return out
     }
 
+    /// Google Calendar's `attendees_json`: `[{email, displayName?, responseStatus,
+    /// self?, organizer?, resource?}]`. Unlike an ICS, it says which attendee is
+    /// the user (`self`), so the seed can leave them out.
+    public static func parseGcalAttendees(_ json: String?) -> [CalendarAttendee] {
+        guard let json, !json.isEmpty, let list = (try? JSONValue.parse(json))?.arrayValue else { return [] }
+        return list.compactMap { a in
+            if a["resource"].boolValue == true { return nil }
+            let email = (a["email"].stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var name = (a["displayName"].stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty, email.contains("@") { name = String(email.split(separator: "@", omittingEmptySubsequences: false)[0]) }
+            if name.isEmpty && email.isEmpty { return nil }
+            return CalendarAttendee(name: name, email: email, role: a["organizer"].boolValue == true ? "organizer" : "",
+                                    status: (a["responseStatus"].stringValue ?? "unknown").lowercased(),
+                                    isCurrentUser: a["self"].boolValue == true)
+        }
+    }
+
     // MARK: Normalisation
 
     struct Resolved {
@@ -238,6 +283,11 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
 
     struct Group {
         let key: String
+        /// The id in the occurrence fingerprint. Equal to `key` for invites; a
+        /// Google instance groups on uid + start (every instance of a
+        /// recurring meeting shares the uid) but fingerprints on the uid, so
+        /// an invite and its Google twin dismiss as one (invariant #8).
+        var fingerprintKey: String? = nil
         var winner: Resolved
         var all: [Resolved]
     }
@@ -253,9 +303,21 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
     }
 
     /// Raw rows → ONE clean event per meeting.
+    ///
+    /// Google Calendar rows (`source = 'gcal'`) are the calendar of record: an
+    /// invite whose uid Google also has is dropped (Google carries the current
+    /// time, roster and status, including a cancellation), and Google rows
+    /// group per instance (uid + start minute), deduping the same meeting seen
+    /// on two accounts without collapsing a recurring series.
     func normaliseRows(_ rows: [[String: JSONValue]]) -> [CalendarEvent] {
+        let isGcal: ([String: JSONValue]) -> Bool = { jsString($0["source"] ?? .null) == "gcal" }
+        let gcalUids = Set(rows.filter(isGcal).map { jsString($0["event_uid"] ?? .null) }.filter { !$0.isEmpty })
         var resolved: [Resolved] = []
         for row in rows {
+            if !isGcal(row) {
+                let uid = jsString(row["event_uid"] ?? .null)
+                if !uid.isEmpty && gcalUids.contains(uid) { continue }
+            }
             let status = jsString(row["status"] ?? .null).uppercased()
             let method = jsString(row["method"] ?? .null).uppercased()
             if status == "CANCELLED" || method == "CANCEL" { continue }
@@ -269,13 +331,18 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
         var order: [String] = []
         var groups: [String: Group] = [:]
         for r in resolved {
-            let key = dedupKey(r.row, startMs: nowMs(r.start))
+            var key = dedupKey(r.row, startMs: nowMs(r.start))
+            var fingerprintKey: String?
+            if isGcal(r.row) {
+                fingerprintKey = key
+                key = "gcal|\(key)|\(jsNumberString((nowMs(r.start) / 60000).rounded(.down)))"
+            }
             if var g = groups[key] {
                 g.all.append(r)
                 if r.createdAt > g.winner.createdAt { g.winner = r }
                 groups[key] = g
             } else {
-                groups[key] = Group(key: key, winner: r, all: [r])
+                groups[key] = Group(key: key, fingerprintKey: fingerprintKey, winner: r, all: [r])
                 order.append(key)
             }
         }
@@ -315,7 +382,7 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
         var attendees: [CalendarAttendee] = []
         var seen = Set<String>()
         for r in g.all {
-            for a in Self.parseIcsAttendees(r.str("raw_ics")) {
+            for a in Self.parseIcsAttendees(r.str("raw_ics")) + Self.parseGcalAttendees(r.str("attendees_json")) {
                 let key = a.email.isEmpty ? "name:\(a.name.lowercased())" : a.email.lowercased()
                 if seen.contains(key) { continue }
                 seen.insert(key)
@@ -330,11 +397,11 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
         } ?? "undefined"
         var confidence: JSONValue = .null
         if case .number = winner.row["confidence"] ?? .null { confidence = winner.row["confidence"]! }
-        return CalendarEvent(
+        var event = CalendarEvent(
             id: "cxmail-\(rowId)",
             // Per-group, not per-row: one event per UID-group, keyed on the dedup
             // key + the winner's resolved start.
-            occurrenceFingerprint: "cxmail:\(g.key):\(startISO)",
+            occurrenceFingerprint: "cxmail:\(g.fingerprintKey ?? g.key):\(startISO)",
             title: Self.cleanTitle(winner.str("summary")),
             startTime: startISO,
             endTime: JSDate.isoString(endDate!),
@@ -348,6 +415,15 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
             meetingWorthy: true,
             cxmailSource: winner.row["source"] ?? .null,
             confidence: confidence)
+        // An emailed invite is a meeting by provenance. A Google Calendar row
+        // is not: that calendar also holds flights, stays and reminders. So
+        // Google events keep the ≥ 2-attendee rule (Google lists the user, so a
+        // one-to-one passes and a flight does not), unless a join link says it
+        // is a call.
+        if jsString(winner.row["source"] ?? .null) == "gcal" {
+            event.meetingWorthy = MeetingTemplate.extractJoinUrl(event) != nil
+        }
+        return event
     }
 
     // MARK: Queries
@@ -357,7 +433,7 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
     /// timezone-correct.
     public func getUpcomingEvents(windowMinutes: Int) async -> UpcomingEventsResult {
         guard isAvailable() else { return UpcomingEventsResult(events: [], error: "cxmail-unavailable") }
-        let res = await runQuery(dbPath, upcomingSQL())
+        let res = await fetchRows(current: false)
         guard case .rows(let rows) = res else {
             if case .error(let e) = res { return UpcomingEventsResult(events: [], error: e) }
             return UpcomingEventsResult(events: [])
@@ -375,7 +451,7 @@ public final class CxmailCalendarSource: CalendarSource, @unchecked Sendable {
     /// The event whose [start, end) span contains now, or nil.
     public func getCurrentEvent() async -> CurrentEventResult {
         guard isAvailable() else { return CurrentEventResult(event: nil, error: "cxmail-unavailable") }
-        let res = await runQuery(dbPath, currentSQL())
+        let res = await fetchRows(current: true)
         guard case .rows(let rows) = res else {
             if case .error(let e) = res { return CurrentEventResult(event: nil, error: e) }
             return CurrentEventResult(event: nil)

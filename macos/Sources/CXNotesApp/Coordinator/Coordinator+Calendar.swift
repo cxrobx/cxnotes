@@ -77,6 +77,9 @@ extension Coordinator {
     public func handleUpcoming(_ list: [CalendarEvent]) {
         // Ignore updates mid-recording (the section is hidden then anyway).
         guard !isRecordingActive() else { return }
+        // A count, never titles: enough to tell "the calendar sees nothing"
+        // from "it sees the meeting" when a banner did not appear.
+        if list.count != cachedUpcomingMeetings.count { log("[calendar] upcoming: \(list.count) meeting(s) in the next 12 h") }
         cachedUpcomingMeetings = list
         updateTrayMenu()
         pushPanelState(throttle: true)
@@ -202,8 +205,49 @@ extension Coordinator {
 
     // MARK: Pre-record prompt
 
-    /// Begin a recording from the tray: the pre-record prompt collects context.
-    public func handleStartRecording() { showPreRecordPopup() }
+    /// Begin a recording from the tray: the pre-record prompt collects context,
+    /// opened with the meeting this most likely is (`manualStartPrefill`).
+    /// Returns the task so a caller (a test) can wait for the prompt.
+    @discardableResult
+    public func handleStartRecording() -> Task<Void, Never> {
+        // One lookup at a time: a second press while the first is looking the
+        // meeting up must not open a second prompt.
+        if ui.isPreRecordOpen || preRecordPrefillInFlight { return Task {} }
+        preRecordPrefillInFlight = true
+        return Task { @MainActor in
+            let prefill = pendingPreRecordContext == nil ? await manualStartPrefill() : nil
+            preRecordPrefillInFlight = false
+            // A recording that began meanwhile (a banner's 1-click Record)
+            // needs no prompt.
+            guard !isRecordingActive(), !startInProgress else { return }
+            if let prefill, pendingPreRecordContext == nil { pendingPreRecordContext = prefill }
+            showPreRecordPopup()
+        }
+    }
+
+    /// The meeting in progress or starting within 15 minutes (cxmail's
+    /// invites and Google Calendar, or EventKit), with Meeting Copilot's staged
+    /// prep for it. Nil when there is neither, so the prompt falls back to the
+    /// last session's context as before. Bounded: the current-event query is
+    /// the suggester's own 0.5 s race, and the upcoming list is the cached poll.
+    func manualStartPrefill() async -> MeetingContextDraft? {
+        var events: [CalendarEvent] = []
+        if let suggester = calendarSuggester {
+            if let current = suggester.getCurrentMeetingEventSync() {
+                events.append(current)
+            } else if let current = await suggester.refreshCurrentEvent() {
+                events.append(current)
+            }
+        }
+        events += cachedUpcomingMeetings
+        let now = Date(timeIntervalSince1970: scheduler.nowMs() / 1000)
+        let event = MeetingPrefill.pickEvent(events, now: now, denylist: store.get("calendarDenylist").stringArray)
+        let preps = MeetingPrefill.loadCopilotPreps(dir: MeetingPrefill.copilotStagedDir(home: env.paths.home))
+        let prep = MeetingPrefill.matchPrep(preps, event: event, now: now)
+        guard let seed = MeetingPrefill.seed(event: event, prep: prep) else { return nil }
+        log("Pre-record prefill: \(event != nil ? "calendar" : "")\(event != nil && prep != nil ? " + " : "")\(prep != nil ? "Meeting Copilot prep" : "")")
+        return MeetingContextDraft(title: seed.title, participants: seed.participants, agenda: seed.agenda)
+    }
 
     func showPreRecordPopup() {
         if ui.isPreRecordOpen { return }

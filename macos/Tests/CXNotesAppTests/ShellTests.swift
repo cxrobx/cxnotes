@@ -268,3 +268,46 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(h.ui.notifications.last?.title, "Processing Error")
     }
 }
+
+/// A manual Start opens the prompt with the meeting it most likely is.
+@MainActor
+final class ManualStartPrefillTests: XCTestCase {
+    var h: Harness!
+    override func setUp() async throws { h = Harness() }
+    override func tearDown() async throws { h.cleanup() }
+
+    func iso(_ offsetMinutes: Double) -> String {
+        JSDate.isoString(Date(timeIntervalSince1970: (h.scheduler.now + offsetMinutes * 60_000) / 1000))
+    }
+
+    func testStartOpensWithTheMeetingAboutToBeginAndItsCopilotPrep() async {
+        let start = iso(5)
+        let event = CalendarEvent(id: "g", occurrenceFingerprint: "cxmail:uid-9:\(start)", title: "Pricing call",
+                                  startTime: start, endTime: iso(35),
+                                  attendees: [CalendarAttendee(name: "Ty Example", email: "ty@example.com"),
+                                              CalendarAttendee(name: "me", email: "me@example.com", isCurrentUser: true)])
+        h.coordinator.handleUpcoming([event])
+        let staged = join(h.root, ".meeting-copilot", "staged")
+        JSONFile.write(["version": 1, "id": "p", "title": "Ty pricing", "eventUid": "uid-9", "agenda": ["Tiers"]],
+                       to: join(staged, "p.json"))
+        await h.coordinator.handleStartRecording().value
+        XCTAssertEqual(h.ui.preRecordDrafts.last, MeetingContextDraft(title: "Pricing call", participants: "Ty Example",
+                                                                      agenda: "- Tiers"))
+        // Cancelling clears it, so the next Start looks again rather than reusing it.
+        h.coordinator.preRecordCancel()
+        XCTAssertNil(h.coordinator.pendingPreRecordContext)
+    }
+
+    func testWithNoMeetingItFallsBackToTheLastSessionsContext() async {
+        h.store.set("meetingContext", ["title": "Last time", "participants": "Ada", "agenda": ""])
+        await h.coordinator.handleStartRecording().value
+        XCTAssertEqual(h.ui.preRecordDrafts.last?.title, "Last time")
+    }
+
+    func testASecondPressWhileLookingUpOpensOnePrompt() async {
+        let first = h.coordinator.handleStartRecording()
+        let second = h.coordinator.handleStartRecording()
+        await first.value; await second.value
+        XCTAssertEqual(h.ui.preRecordDrafts.count, 1)
+    }
+}
