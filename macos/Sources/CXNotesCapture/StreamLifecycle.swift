@@ -101,11 +101,18 @@ final class StreamLifecycle<Stream: AnyObject>: @unchecked Sendable {
 
     /// Wait until no start is in flight (a stop that arrived mid-start lets the
     /// start finish its own teardown before reporting the capture stopped).
-    func waitForStartToSettle(timeout: TimeInterval = 15) async {
+    ///
+    /// Bounded — a stop must never hang on ScreenCaptureKit — but it REPORTS
+    /// the timeout: false means the rejected start's teardown is still
+    /// pending, and the caller must not present that as a clean stop (fourth
+    /// review, item 5).
+    @discardableResult
+    func waitForStartToSettle(timeout: TimeInterval = 15) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        while true {
             let busy: Bool = { lock.lock(); defer { lock.unlock() }; return starting }()
-            if !busy { return }
+            if !busy { return true }
+            if Date() >= deadline { return false }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
     }

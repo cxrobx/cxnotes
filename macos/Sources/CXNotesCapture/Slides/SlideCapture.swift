@@ -221,7 +221,9 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         }
         // An attach still starting sees the stop and tears its own stream
         // down; wait for that, so "stopped" is never said over a live stream.
-        await life.waitForStartToSettle()
+        if !(await life.waitForStartToSettle()) {
+            sink.stderr("WARNING: a starting slide stream had not finished tearing down by the stop deadline")
+        }
         frameQueue.sync {
             // A slide showing when the meeting ends is still a slide — let the
             // pending frame land before the handle closes.
@@ -242,7 +244,9 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         speakerTimer?.cancel()
         speakerTimer = nil
         dying?.stopCapture { _ in }
-        frameQueue.async { [self] in
+        // Synchronously: once this returns no frame can be written, so the
+        // exit reported after it means the inventory on disk is final.
+        frameQueue.sync { [self] in
             settler.cancel()
             try? csvHandle?.close()
             csvHandle = nil

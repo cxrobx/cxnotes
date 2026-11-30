@@ -110,8 +110,12 @@ public final class InProcessHelperHandle: HelperHandle, @unchecked Sendable {
         unhandledSignal = SIGKILL
         forceKilled = true
         lock.unlock()
-        finish(SIGKILL)
+        // Abandon FIRST, then report the exit. A caller that waits for the
+        // exit and then reads what the capture wrote (the slide inventory)
+        // must not see "exited" while teardown can still write (fourth
+        // review, item 6). The handlers do not block on the capture.
         handler?()
+        finish(SIGKILL)
     }
 
     // MARK: For the helper bodies

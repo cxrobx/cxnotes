@@ -48,9 +48,14 @@ final class StreamLifecycleTests: XCTestCase {
         let settledAt = Date().addingTimeInterval(0.2)
         Task.detached {
             try? await Task.sleep(nanoseconds: 200_000_000)
-            _ = life.publish(FakeStream())
+            // Rejected (a stop was requested): the starter tears its stream
+            // down, then ends the start — the contract since review 3, item 8.
+            if !life.publish(FakeStream()) { life.abortStart() }
         }
-        await life.waitForStartToSettle(timeout: 5)
+        // Must SETTLE, not merely time out: before the wait reported its
+        // outcome this test passed by running out the 5 s clock.
+        let settled = await life.waitForStartToSettle(timeout: 5)
+        XCTAssertTrue(settled)
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(settledAt), -0.02)
         XCTAssertNil(life.currentStream)
     }

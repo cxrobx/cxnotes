@@ -390,8 +390,13 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
             // when ScreenCaptureKit answers and stops + finalises itself; wait
             // for that, so "stopped" is never reported over a live stream.
             stopFilterRefresh()
-            await life.waitForStartToSettle()
-            try? finaliseWriter()
+            if await life.waitForStartToSettle() {
+                try? finaliseWriter()
+            } else {
+                // The starter still owns its stream and finalises the WAV when
+                // ScreenCaptureKit lets it go; finalising here would race it.
+                sink.stderr("WARNING: stream teardown still pending after the stop deadline; the WAV is finalised when it completes")
+            }
             return
         }
         stopFilterRefresh()
