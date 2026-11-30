@@ -38,6 +38,7 @@ Organised by category. 24 items, condensed format. Original numbering preserved 
 | 22 | Return does nothing on a focused button while Option is held — Chromium sends no `keypress` | Frontend |
 | 23 | The silence trim cut BOTH ends and recorded one total — the track lost its clock, and a companion transcript missing the mic side was filed as complete | Backend |
 | 24 | Phone and FaceTime calls are invisible to ScreenCaptureKit, and the probe says the capture is fine | Environment |
+| 27 | The native port opened windows the JS never had (awaits; exit status before callback) | Backend |
 
 ---
 
@@ -480,3 +481,37 @@ each is blocked in) and records coreaudiod/replayd thread counts into
 (invariant #9, auto-process skipped) and offers `killall -9 coreaudiod` via an
 admin prompt. **Check**: `services/startupWatchdog.test.js`. A guard bounds the
 blast radius; it cannot stop a coreaudiod deadlock that is not ours from spreading.
+
+### 27. The Native Port Opened Windows the JS Never Had
+
+**Symptom**: none you would see in a quiet test run — 748 XCTest cases passed
+over a branch that could orphan a recording, file a partial track as
+`complete`, or write a slide after a kill. Six adversarial review rounds
+(2026-11-30, a different model each time, every finding reproduced by a test)
+found 63 defects, 11 of them able to lose or corrupt a recording.
+**Cause**: two classes, over and over.
+1. **Every `await` is a place state changes.** `main.js` and `recorder.js` ran
+   start, restart and stop as synchronous sections inside one event-loop tick.
+   The Swift ports await capture resolution, device probes, the recorder's own
+   start/stop and probe verdicts — and each await let a settings save, a Stop,
+   a second start, a part change or the previous meeting's verdict land in
+   the middle.
+2. **An in-process handle's exit status is visible before its `onExit`
+   callback runs.** As separate processes, a helper's exit arrived as one
+   event. In-process, a reader can see the capture dead, act (publish a
+   replacement, begin Stop), and only then receive the callback — which was
+   then suppressed or applied to the wrong capture.
+**Rules that came out of it**: claim before the first await (a per-start
+token, a recording generation, an `ExitClaim` per capture); after every await
+re-check that the work is still about the same recording AND the same part
+file; decide from the recorder's own state (`currentSystemPartFile`,
+`exitStatus`), never from the order callbacks arrived in; a kill owns the
+handle's outcome, and a write after a kill is refused under the same lock the
+kill takes (`writeUnlessAbandoned`).
+**Check**: `CoordinatorRaceTests`, `RecorderRaceTests`, `ThirdReviewTests`,
+`ThirdReviewRecordingTests`, `ThirdReviewLifecycleTests`, `StopRaceTests`,
+`StreamLifecycleTests` — each test fails on the code before its fix.
+**Pattern**: `Recorder.swift` → `restartSystemCapture`, `systemExited`,
+`markSystemFailedIfDead`; `Coordinator+Recording.swift` →
+`startRecordingWithContext`, `stopRecording`; `InProcessHelperHandle.forceKill`;
+`StreamLifecycle`; `SlideCapture.writeUnlessAbandoned`.
