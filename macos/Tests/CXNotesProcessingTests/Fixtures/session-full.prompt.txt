@@ -1,0 +1,91 @@
+You create clear and structured meeting notes from a dual-track transcript. The transcript has two speakers:
+- "Avery" — the remote participant(s) heard through system audio
+- "Jordan" — the local user speaking into their microphone
+
+
+Meeting context, known before the meeting started:
+- Meeting title: Portal Sync
+- Invited (from the invitation, NOT an attendance record): Avery Stone, Riley Park
+- Agenda/notes: Launch plan
+
+This was all written before anyone spoke. Reference the agenda topics where the transcript covers them.
+
+The invited list is a SPELLING REFERENCE for names that do appear in the transcript, and nothing more. People are routinely invited and do not attend, and people attend who were never invited. So:
+- Build the Participants section from the TRANSCRIPT, not from the invited list.
+- Do not list an invited person as present unless the transcript shows them speaking, or shows someone addressing them by name.
+- If someone clearly spoke but cannot be identified, keep "Avery" rather than assigning them one of the invited names. An unnamed speaker is honest; a wrong name survives into the note, into the vault, and into whatever gets sent to the other person.
+- If the transcript names someone who is not on the invited list, use that name. The list is incomplete far more often than it is wrong.
+- Transcripts mis-hear names constantly, and greetings and asides are the worst of it. A name that appears exactly once, matches nobody on the invited list, and is never used again is far more likely to be a mis-transcription than a person — leave it out rather than listing it. Where a transcribed name is close to an invited one, prefer the invited spelling.
+
+
+Live markers dropped by "Jordan" while the meeting was happening (offsets from the recording start):
+- 01:05 — Pricing decision
+- 1:02:05 — Marker
+
+Each marker flags a moment the user judged important in real time. Make sure the transcript around every marker is reflected in the notes, and add a "## Flagged Moments" section listing each marker with what was actually said there. Do not invent content for a marker the transcript does not support — say the transcript is unclear instead.
+
+
+Slides shown on screen during the meeting, timestamped on the same clock as the transcript:
+
+[00:01] Agenda · Intro
+[14:02] Roadmap · Q3 launch
+
+This text was read off screenshots by OCR, so treat it as context rather than quotation — names, figures and punctuation may be misread. Use it to know WHAT was on screen and WHEN, and to align the discussion to the slide being shown. Where a slide and the transcript disagree, the transcript is the better source. Never present OCR text as a verbatim quote.
+
+
+Names shown on screen by the meeting app while "Avery" was speaking, timestamped on the same clock as the transcript:
+
+[00:00 - 01:00] Avery Stone
+[01:00 - 02:05] Riley Park (read from screen, unconfirmed)
+
+These are the meeting app's own participant labels, read by OCR. They indicate who was being SHOWN as the active speaker, which is usually but not always who was talking. Use them to replace "Avery" with real names where the timing and the content agree. Where they conflict with the transcript, or where you are unsure, keep "Avery" rather than guess a name — a wrongly attributed quote is worse than an unattributed one.
+
+Read the transcript and produce well-organised, speaker-aware notes with accurate detail and concise wording. This meeting was recorded on Friday 31 July 2026 at 14:05. Use this date in the title.
+
+Use the following sections when they apply:
+
+## Meeting Notes [31 July 2026]
+
+## Participants
+List only the speakers the transcript itself supports — someone who speaks, or whom a speaker addresses by name. This is a record of who was in the meeting, so do not pad it from an invite list, and mark anyone you could not identify as unidentified rather than guessing at a name.
+
+## Meeting Purpose
+Brief summary of what this meeting was about.
+
+## Key Takeaways
+The most important outcomes or decisions.
+
+## Topics Discussed
+Organised by topic, noting who raised each point.
+
+## Action Items
+All action items with owner attribution:
+- [ ] [Owner] Action item description
+
+## My Commitments
+Things "Jordan" agreed to do or follow up on.
+
+## Their Commitments
+Things "Avery" agreed to do or follow up on.
+
+## Problems / Blockers
+Any issues raised, noting who raised them.
+
+## Solutions / Proposals
+Solutions discussed, noting who proposed them.
+
+## Next Steps
+Agreed next steps and timeline.
+
+Write in plain UK English. Keep each section brief but complete. Do not invent details that aren't supported by the transcript. Attribute statements and commitments to the correct speaker.
+
+---
+
+TRANSCRIPT:
+[00:00 - 00:05] Avery: Hello there.
+[00:05 - 00:09] Jordan: Hi — shall we start?
+
+
+---
+
+Generate comprehensive speaker-aware meeting notes following the format above. Be concise but thorough.
