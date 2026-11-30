@@ -218,10 +218,14 @@ public struct MenubarPanelView: View {
                 if rec.mode != "dual" {
                     Text("system only").font(.system(size: 10)).foregroundColor(Palette.warning)
                 }
+                // A filled danger button, as the Electron panel's `button.danger`
+                // was. `role: .destructive` on a default button draws grey on
+                // macOS, and Stop could not be found mid-meeting.
                 Button(role: .destructive, action: model.actions.stop) {
-                    Text("Stop & process").frame(maxWidth: .infinity)
+                    Text("Stop & process")
                 }
-                .controlSize(.large)
+                .buttonStyle(DangerButtonStyle())
+                .accessibilityIdentifier("panel.stop")
                 HStack(spacing: 4) {
                     Image(systemName: "clock").font(.system(size: 10))
                     Text(watchLine(rec)).font(.system(size: 10))
@@ -332,4 +336,21 @@ struct TrackRow: View {
     private var barColour: Color { stalled || silent ? Palette.record : Palette.ok }
     private var chipText: String { stalled ? "stalled" : (silent ? "silent" : (track.health == "unknown" ? "waiting" : "live")) }
     private var chipColour: Color { stalled || silent ? Palette.record : (track.health == "unknown" ? Palette.warning : Palette.ok) }
+}
+
+/// The panel's one filled control: terracotta `--danger` with dark ink.
+struct DangerButtonStyle: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundColor(Palette.dangerInk)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background((hovering || configuration.isPressed) ? Palette.dangerHover : Palette.danger)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+    }
 }

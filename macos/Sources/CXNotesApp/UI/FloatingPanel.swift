@@ -24,6 +24,11 @@ public enum Palette {
     public static let record = Color(red: 1, green: 69 / 255, blue: 58 / 255)
     public static let warning = Color(red: 1, green: 159 / 255, blue: 10 / 255)
     public static let ok = Color(red: 48 / 255, green: 209 / 255, blue: 88 / 255)
+    // The renderer's `--danger` (muted terracotta), its hover, and the dark
+    // ink `button.danger` used on it.
+    public static let danger = Color(red: 212 / 255, green: 118 / 255, blue: 106 / 255)
+    public static let dangerHover = Color(red: 198 / 255, green: 104 / 255, blue: 92 / 255)
+    public static let dangerInk = Color(red: 38 / 255, green: 18 / 255, blue: 15 / 255)
     public static let textPrimary = Color(white: 0.95)
     public static let textSecondary = Color(white: 0.68)
 }
