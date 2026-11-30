@@ -223,12 +223,15 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
 
         // In-process only: a stop arrived while ScreenCaptureKit was starting.
         // The binary had already exited by now; here the stream would run on.
-        settled = true
         guard life.publish(captureStream) else {
+            // Still "starting" until the teardown below is done, so a stop()
+            // waiting on the start cannot return over a live stream (third
+            // review, item 8). The deferred abortStart() ends the start.
             try? await captureStream.stopCapture()
             try? finaliseWriter()
             return
         }
+        settled = true
 
         startFilterRefresh()
 

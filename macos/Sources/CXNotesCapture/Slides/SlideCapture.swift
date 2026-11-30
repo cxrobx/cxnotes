@@ -69,34 +69,14 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private let resolver: SourceResolver
     private let sink: SlideCaptureSink
 
-    /// The live stream, guarded by `stopLock` together with `stoppedFlag`:
-    /// publishing a freshly started stream and `stop()` taking it are one
-    /// critical section, so a stop can never land between "was I stopped?"
-    /// and the publication and leave a stream running (second review, item 3).
-    private var _stream: SCStream?
-    private var stream: SCStream? { stopLock.lock(); defer { stopLock.unlock() }; return _stream }
-
-    /// Publish a started stream unless a stop got there first.
-    private func publish(_ s: SCStream) -> Bool {
-        stopLock.lock(); defer { stopLock.unlock() }
-        if stoppedFlag { return false }
-        _stream = s
-        return true
-    }
-
-    /// Mark stopped and take the stream, atomically.
-    private func stopAndTake() -> SCStream? {
-        stopLock.lock(); defer { stopLock.unlock() }
-        stoppedFlag = true
-        let s = _stream
-        _stream = nil
-        return s
-    }
-
-    /// Drop the stream (source lost) unless it has already been replaced.
-    private func detach(_ s: SCStream) {
-        stopLock.lock(); if _stream === s { _stream = nil }; stopLock.unlock()
-    }
+    /// The live stream and the start/stop handshake — the same
+    /// `StreamLifecycle` the system-audio capture publishes through, so the
+    /// two cannot drift: publishing a freshly started stream and `stop()`
+    /// taking it are one critical section (second review, item 3), and a
+    /// rejected publication stays in flight until its stream is torn down, so
+    /// `stop()` never returns over a stream still stopping (third review, 8).
+    private let life = StreamLifecycle<SCStream>()
+    private var stream: SCStream? { life.currentStream }
     private let frameQueue = DispatchQueue(label: "io.cxnotes.slide-capture.frames")
     /// OCR runs here, never on `frameQueue`. Vision on a 1440px frame takes a
     /// couple of hundred milliseconds; spending that on the queue delivering
@@ -122,12 +102,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
 
     private var startEpochMs: Double
     private var csvHandle: FileHandle?
-    private let stopLock = NSLock()
-    private var stoppedFlag = false
-    private var stopped: Bool {
-        get { stopLock.lock(); defer { stopLock.unlock() }; return stoppedFlag }
-        set { stopLock.lock(); stoppedFlag = newValue; stopLock.unlock() }
-    }
+    private var stopped: Bool { life.wasStopRequested }
     private var lastUnresolvedReason: String?
 
     /// The most recent frame, kept separately from the keyframe candidate.
@@ -213,25 +188,30 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             return
         }
 
+        // Claimed atomically against a stop: one that already landed wins.
+        guard life.beginStart() else { return }
         do {
             let stream = SCStream(filter: Self.buildFilter(for: window), configuration: buildConfiguration(for: resolution), delegate: self)
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frameQueue)
             try await stream.startCapture()
-            guard publish(stream) else {
-                // Stopped while the stream was starting: it must not outlive us.
+            guard life.publish(stream) else {
+                // Stopped while the stream was starting: it must not outlive
+                // us, and the start stays in flight until it is down.
                 try? await stream.stopCapture()
+                life.abortStart()
                 return
             }
             currentResolution = resolution
             sink.stderr("STATUS: capturing \(resolution.mode) — \(resolution.detail)")
             emitEvent(["event": "resolved", "mode": resolution.mode, "detail": resolution.detail, "title": resolution.describedTitle])
         } catch {
+            life.abortStart()
             sink.stderr("WARNING: could not attach to \(resolution.describedTitle): \(error.localizedDescription)")
         }
     }
 
     func stop() async {
-        let live = stopAndTake()
+        let live = life.requestStop()
         reresolveTimer?.cancel()
         reresolveTimer = nil
         speakerTimer?.cancel()
@@ -239,6 +219,9 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         if let live {
             try? await live.stopCapture()
         }
+        // An attach still starting sees the stop and tears its own stream
+        // down; wait for that, so "stopped" is never said over a live stream.
+        await life.waitForStartToSettle()
         frameQueue.sync {
             // A slide showing when the meeting ends is still a slide — let the
             // pending frame land before the handle closes.
@@ -253,7 +236,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
 
     /// SIGKILL: stop everything without waiting and without flushing.
     func abandon() {
-        let dying = stopAndTake()
+        let dying = life.requestStop()
         reresolveTimer?.cancel()
         reresolveTimer = nil
         speakerTimer?.cancel()
@@ -382,7 +365,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             sink.stderr("STATUS: source lost (\(failure.reason)); detaching")
             emitEvent(["event": "source-lost", "detail": failure.reason])
             try? await stream.stopCapture()
-            detach(stream)
+            life.detach(stream)
             currentResolution = nil
             lastUnresolvedReason = failure.reason
         } catch {

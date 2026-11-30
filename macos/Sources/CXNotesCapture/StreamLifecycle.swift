@@ -37,18 +37,35 @@ final class StreamLifecycle<Stream: AnyObject>: @unchecked Sendable {
     /// Publish a started stream — unless a stop arrived meanwhile, in which
     /// case the caller owns the stream and must stop it. One critical section
     /// with `requestStop()`, so the two can never interleave.
+    ///
+    /// A rejected publication leaves the start IN FLIGHT: the starter still
+    /// has to stop and finalise its stream, and `stop()` waits on
+    /// `waitForStartToSettle()` precisely so it never returns while that
+    /// teardown is pending (third review, item 8). The starter ends it with
+    /// `abortStart()` once its own teardown is done.
     func publish(_ s: Stream) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        starting = false
         guard !stopRequested else { return false }
+        starting = false
         stream = s
         running = true
         return true
     }
 
-    /// The start failed before publishing anything.
+    /// The start is over without a published stream: it failed before
+    /// publishing, or its publication was rejected and the starter has
+    /// finished tearing its stream down.
     func abortStart() {
         lock.lock(); starting = false; lock.unlock()
+    }
+
+    /// The published stream went away by itself (slides: the source was lost)
+    /// — unless it has already been replaced or taken by a stop.
+    func detach(_ s: Stream) {
+        lock.lock(); defer { lock.unlock() }
+        guard stream === s else { return }
+        stream = nil
+        running = false
     }
 
     /// Request a stop and take the published stream (nil when there is none).
