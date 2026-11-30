@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var ui: AppKitUI?
     private var backend: AppBackend?
     private var shutdownStarted = false
+    private var shutdownFinished = false
     private var signalSources: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -64,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
             if !others.isEmpty {
                 cxlog.info("CXNotes is already running — leaving the first instance alone.")
-                shutdownStarted = true
+                shutdownFinished = true
                 NSApp.terminate(nil)
                 return
             }
@@ -99,14 +100,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `before-quit`, deferred: stop and drain every child before the process
     /// goes (invariant #21). Without the deferral the app exits the instant
     /// after signalling its children and anything slow to die is orphaned.
+    ///
+    /// Deferred by CANCELLING and re-issuing, not `.terminateLater`: the
+    /// latter spins a nested run loop inside whatever called `terminate`, and
+    /// when that is a main-queue item (the SIGTERM source, a main-actor Task
+    /// from the menu) the main queue is blocked for the duration — the
+    /// main-actor drain could never run and the app hung (found by the smoke
+    /// test's `kill -TERM`). So: first call starts the drain and cancels; the
+    /// drain calls `terminate` again when done, which then proceeds.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !shutdownStarted, let coordinator else { return .terminateNow }
-        shutdownStarted = true
-        Task { @MainActor in
-            await coordinator.shutdown()
-            sender.reply(toApplicationShouldTerminate: true)
+        if shutdownFinished { return .terminateNow }
+        guard let coordinator else { return .terminateNow }
+        if !shutdownStarted {
+            shutdownStarted = true
+            Task { @MainActor in
+                await coordinator.shutdown()
+                self.shutdownFinished = true
+                NSApp.terminate(nil)
+            }
         }
-        return .terminateLater
+        return .terminateCancel
     }
 
     /// A menu-bar app outlives its windows.
