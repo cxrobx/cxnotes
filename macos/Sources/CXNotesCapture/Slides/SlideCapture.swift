@@ -1,0 +1,510 @@
+import Foundation
+import AppKit
+import ScreenCaptureKit
+import CoreMedia
+import CoreImage
+import CoreVideo
+import CoreGraphics
+import CXNotesKit
+
+// Port of native/sck-slide-capture/Sources/SlideCapture.swift.
+//
+// Changes from the helper, all forced by running in-process:
+// - events/status go through `SlideCaptureSink` instead of print/fputs;
+// - stream death reports exit 4 through the sink instead of `exit()`, after
+//   releasing the timers and files the dying process used to take with it;
+// - a stop that lands while a stream is still starting stops that stream;
+// - re-resolve ticks never overlap (a process exiting hid that race).
+
+/// Exit code used when no capture source could be resolved.
+///
+/// Distinct from a crash on purpose: "we deliberately captured nothing, and
+/// here is why" is a normal outcome that the parent records in the manifest,
+/// not a failure it should retry or warn about.
+let EXIT_UNRESOLVED: Int32 = CaptureHelperKind.exitUnresolved
+
+struct SlideCaptureSettings: Equatable {
+    var outputDirectory: String
+    var maxWidth: Int = 1440
+    /// Frames per second requested from ScreenCaptureKit. Only keyframes are
+    /// ever written; this is the sampling rate of the stability test.
+    var fps: Int = 2
+    /// How long a picture must hold still before it counts as a slide.
+    var stabilityMs: Int = 2000
+    /// Hamming distance below which two frames are "the same picture".
+    var stableTolerance: Int = 4
+    /// Hamming distance a new keyframe must clear against the last kept one.
+    var changeThreshold: Int = 12
+    /// Mean luminance below which a frame is treated as blank.
+    var blankLuminance: Double = 0.02
+    /// Wall-clock epoch the recording started, so slide offsets share the
+    /// transcript's clock rather than this process's.
+    var startEpochMs: Double?
+    var jpegQuality: Double = 0.72
+    /// How often to OCR the live frame for on-screen names. 0 disables it.
+    var speakerSampleMs: Int = 4000
+}
+
+struct SlideCaptureSink: Sendable {
+    var stdout: @Sendable (String) -> Void
+    var stderr: @Sendable (String) -> Void
+    var streamDied: @Sendable () -> Void
+}
+
+/// One-line JSON, as the helper printed it (unsorted `[String: String]`).
+func slideEventLine(_ payload: [String: String]) -> String? {
+    guard let data = try? JSONSerialization.data(withJSONObject: payload),
+          let line = String(data: data, encoding: .utf8) else { return nil }
+    return line
+}
+
+/// Captures slide keyframes from ONE window (invariant #24).
+///
+/// `@unchecked Sendable`: keyframe state is touched only on `frameQueue`;
+/// source state is touched from the start/stop/re-resolve path, which
+/// `resolveLock`'s in-flight flag keeps to one at a time.
+@available(macOS 13.0, *)
+final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let settings: SlideCaptureSettings
+    private let resolver: SourceResolver
+    private let sink: SlideCaptureSink
+
+    private var stream: SCStream?
+    private let frameQueue = DispatchQueue(label: "io.cxnotes.slide-capture.frames")
+    /// OCR runs here, never on `frameQueue`. Vision on a 1440px frame takes a
+    /// couple of hundred milliseconds; spending that on the queue delivering
+    /// frames would drop the frames the sample is meant to describe.
+    private let ocrQueue = DispatchQueue(label: "io.cxnotes.slide-capture.ocr", qos: .utility)
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    private var currentResolution: Resolution?
+    private var lockedShareWindowID: CGWindowID?
+    private var reresolveTimer: DispatchSourceTimer?
+    private let resolveLock = NSLock()
+    private var resolveInFlight = false
+
+    // Keyframe state — only touched on frameQueue (gotcha #20, SCK frames).
+    private lazy var settler = FrameSettler<CGImage>(
+        queue: frameQueue,
+        stabilityMs: settings.stabilityMs,
+        changeThreshold: settings.changeThreshold
+    ) { [weak self] image, atMs in
+        self?.persist(image: image, atMs: atMs)
+    }
+    private var slideIndex = 0
+
+    private var startEpochMs: Double
+    private var csvHandle: FileHandle?
+    private let stopLock = NSLock()
+    private var stoppedFlag = false
+    private var stopped: Bool {
+        get { stopLock.lock(); defer { stopLock.unlock() }; return stoppedFlag }
+        set { stopLock.lock(); stoppedFlag = newValue; stopLock.unlock() }
+    }
+    private var lastUnresolvedReason: String?
+
+    /// The most recent frame, kept separately from the keyframe candidate.
+    ///
+    /// Keyframing deliberately throws away everything that MOVES, which is
+    /// exactly where the on-screen speaker name lives — a name label sits in a
+    /// tile that is changing constantly. So the two purposes cannot share a
+    /// frame: the settler's candidate might become a slide, and this is simply
+    /// the latest picture, whatever it is.
+    private var latestImage: CGImage?
+    private var speakerTimer: DispatchSourceTimer?
+    private var speakerHandle: FileHandle?
+    private var lastSpeakerLine: String?
+
+    init(settings: SlideCaptureSettings, resolver: SourceResolver, sink: SlideCaptureSink) {
+        self.settings = settings
+        self.resolver = resolver
+        self.sink = sink
+        self.startEpochMs = settings.startEpochMs ?? (Date().timeIntervalSince1970 * 1000)
+        super.init()
+    }
+
+    /// Begin. Resolution is retried on the timer rather than demanded up front:
+    /// the capture is started when RECORDING starts, which is routinely before
+    /// the meeting window exists. Exiting on the first miss would mean the
+    /// sessions most worth capturing are the ones that capture nothing.
+    func start() async throws {
+        try prepareOutputDirectory()
+        if claimResolve() {
+            await attachIfPossible()
+            releaseResolve()
+        }
+        guard !stopped else { return }
+        startReresolveTimer()
+        startSpeakerSampler()
+    }
+
+    private func claimResolve() -> Bool {
+        resolveLock.lock(); defer { resolveLock.unlock() }
+        if resolveInFlight { return false }
+        resolveInFlight = true
+        return true
+    }
+
+    private func releaseResolve() {
+        resolveLock.lock(); resolveInFlight = false; resolveLock.unlock()
+    }
+
+    private static func frontmostPID() -> pid_t? {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier
+    }
+
+    /// Try to resolve a source and attach a stream to it. Silent no-op while
+    /// nothing is resolvable; the reason is reported once, not every tick.
+    private func attachIfPossible() async {
+        guard stream == nil, !stopped else { return }
+        guard let content = try? await Self.shareableContent() else { return }
+
+        let resolution: Resolution
+        let shareWindow: CGWindowID?
+        do {
+            (resolution, shareWindow) = try resolver.resolve(
+                content: ShareableSnapshot(content),
+                lockedShareWindowID: lockedShareWindowID,
+                frontmostPID: Self.frontmostPID()
+            )
+        } catch let failure as ResolutionFailure {
+            if lastUnresolvedReason != failure.reason {
+                lastUnresolvedReason = failure.reason
+                sink.stderr("STATUS: waiting for a slide source (\(failure.reason))")
+                emitEvent(["event": "unresolved", "detail": failure.reason])
+            }
+            return
+        } catch {
+            return
+        }
+
+        lastUnresolvedReason = nil
+        lockedShareWindowID = shareWindow
+
+        guard let window = content.windows.first(where: { $0.windowID == resolution.windowID }) else {
+            sink.stderr("WARNING: could not attach to \(resolution.describedTitle): window vanished")
+            return
+        }
+
+        do {
+            let stream = SCStream(filter: Self.buildFilter(for: window), configuration: buildConfiguration(for: resolution), delegate: self)
+            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frameQueue)
+            try await stream.startCapture()
+            if stopped {
+                // Stopped while the stream was starting: it must not outlive us.
+                try? await stream.stopCapture()
+                return
+            }
+            self.stream = stream
+            currentResolution = resolution
+            sink.stderr("STATUS: capturing \(resolution.mode) — \(resolution.detail)")
+            emitEvent(["event": "resolved", "mode": resolution.mode, "detail": resolution.detail, "title": resolution.describedTitle])
+        } catch {
+            sink.stderr("WARNING: could not attach to \(resolution.describedTitle): \(error.localizedDescription)")
+        }
+    }
+
+    func stop() async {
+        stopped = true
+        reresolveTimer?.cancel()
+        reresolveTimer = nil
+        speakerTimer?.cancel()
+        speakerTimer = nil
+        if let stream {
+            try? await stream.stopCapture()
+        }
+        stream = nil
+        frameQueue.sync {
+            // A slide showing when the meeting ends is still a slide — let the
+            // pending frame land before the handle closes.
+            settler.settle()
+            try? csvHandle?.close()
+            csvHandle = nil
+            try? speakerHandle?.close()
+            speakerHandle = nil
+        }
+        sink.stderr("STATUS: slide capture stopped after \(slideIndex) keyframes")
+    }
+
+    /// SIGKILL: stop everything without waiting and without flushing.
+    func abandon() {
+        stopped = true
+        reresolveTimer?.cancel()
+        reresolveTimer = nil
+        speakerTimer?.cancel()
+        speakerTimer = nil
+        let dying = stream
+        stream = nil
+        dying?.stopCapture { _ in }
+        frameQueue.async { [self] in
+            settler.cancel()
+            try? csvHandle?.close()
+            csvHandle = nil
+            try? speakerHandle?.close()
+            speakerHandle = nil
+        }
+    }
+
+    /// Periodically read whatever text is on screen, for the names in it.
+    ///
+    /// This does NOT try to decide which string is a person's name. It samples
+    /// and writes; interpretation happens later, where the meeting roster is
+    /// known and where the heuristics can be tested. Keeping the guessing out
+    /// of the capture is what stops a wrong name being baked into the only
+    /// copy of the evidence.
+    private func startSpeakerSampler() {
+        guard settings.speakerSampleMs > 0 else { return }
+        let timer = DispatchSource.makeTimerSource(queue: frameQueue)
+        let interval = DispatchTimeInterval.milliseconds(settings.speakerSampleMs)
+        timer.schedule(deadline: .now() + interval, repeating: interval)
+        timer.setEventHandler { [weak self] in
+            self?.sampleScreenText()
+        }
+        timer.resume()
+        speakerTimer = timer
+    }
+
+    private func sampleScreenText() {
+        guard let image = latestImage, speakerHandle != nil else { return }
+        let offsetMs = max(0, Int(Date().timeIntervalSince1970 * 1000 - startEpochMs))
+        let mode = currentResolution?.mode ?? "unknown"
+
+        ocrQueue.async { [weak self] in
+            // `.accurate`, not `.fast`: a participant nameplate is small text on
+            // a compressed video tile, and `.fast` reduced clean 12pt text to
+            // "Untitl<?> 2 | He vetica" in situ. A name read wrongly is worse
+            // than no name, and this runs once every few seconds.
+            guard let lines = SlideOCR.recogniseText(in: image, level: .accurate), !lines.isEmpty else { return }
+
+            // Names sit in short labels; long lines are slide body text and only
+            // make the file bigger and the JS side's job harder.
+            let candidates = lines
+                .filter { (2...48).contains($0.count) }
+                .prefix(40)
+            guard !candidates.isEmpty else { return }
+
+            let joined = candidates
+                .map { $0.replacingOccurrences(of: "|", with: "/") }
+                .joined(separator: "|")
+
+            self?.frameQueue.async {
+                guard let self, let handle = self.speakerHandle else { return }
+                // A static screen produces the same sample every tick; one row
+                // per CHANGE is all the timeline needs.
+                guard joined != self.lastSpeakerLine else { return }
+                self.lastSpeakerLine = joined
+                handle.write(Data("\(offsetMs),\(mode),\"\(joined.replacingOccurrences(of: "\"", with: "'"))\"\n".utf8))
+            }
+        }
+    }
+
+    // MARK: - Source tracking
+
+    /// Re-check the source periodically. Two things can change under us: the
+    /// user starts or stops sharing (which moves the slides into a different
+    /// application), and a browser window navigates away from the meeting
+    /// (which must stop capture, not keep filming whatever replaced it).
+    private func startReresolveTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.setEventHandler { [weak self] in
+            guard let self, self.claimResolve() else { return }
+            Task {
+                await self.reresolve()
+                self.releaseResolve()
+            }
+        }
+        timer.resume()
+        reresolveTimer = timer
+    }
+
+    private func reresolve() async {
+        guard !stopped else { return }
+        guard let stream else {
+            // Detached — either we have not attached yet, or the source was
+            // lost and we are waiting for it to come back.
+            await attachIfPossible()
+            return
+        }
+        guard let content = try? await Self.shareableContent() else { return }
+
+        do {
+            let (resolution, shareWindow) = try resolver.resolve(
+                content: ShareableSnapshot(content),
+                lockedShareWindowID: lockedShareWindowID,
+                frontmostPID: Self.frontmostPID()
+            )
+            lockedShareWindowID = shareWindow
+
+            let changed = resolution.windowID != currentResolution?.windowID
+                || resolution.mode != currentResolution?.mode
+            guard changed else { return }
+
+            guard let window = content.windows.first(where: { $0.windowID == resolution.windowID }) else { return }
+            try await stream.updateContentFilter(Self.buildFilter(for: window))
+            currentResolution = resolution
+            frameQueue.async { [weak self] in
+                // A new source is a new picture; do not diff across the switch.
+                self?.settler.reset()
+            }
+            sink.stderr("STATUS: source changed → \(resolution.mode): \(resolution.detail)")
+            emitEvent(["event": "source-changed", "mode": resolution.mode, "detail": resolution.detail, "title": resolution.describedTitle])
+        } catch let failure as ResolutionFailure {
+            // The source stopped being identifiable — a browser window
+            // navigated away, or the meeting window closed. Detach rather than
+            // keep filming whatever is there now. The timer keeps running, so
+            // capture resumes by itself if the meeting comes back.
+            sink.stderr("STATUS: source lost (\(failure.reason)); detaching")
+            emitEvent(["event": "source-lost", "detail": failure.reason])
+            try? await stream.stopCapture()
+            self.stream = nil
+            currentResolution = nil
+            lastUnresolvedReason = failure.reason
+        } catch {
+            sink.stderr("WARNING: re-resolve failed: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Stream plumbing
+
+    static func shareableContent() async throws -> SCShareableContent {
+        do {
+            return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        } catch {
+            let nsError = error as NSError
+            if nsError.domain == "com.apple.screencapturekit" || nsError.code == -3801 {
+                throw ResolutionFailure(reason: "Screen Recording permission denied")
+            }
+            throw error
+        }
+    }
+
+    /// Build the content filter.
+    ///
+    /// One line, one shape, no branches — `desktopIndependentWindow` is the
+    /// whole privacy story (invariant #24). It captures that window's own
+    /// content wherever it is in the stacking order, so anything in front of it
+    /// is not merely cropped out, it was never in the frame.
+    static func buildFilter(for window: SCWindow) -> SCContentFilter {
+        SCContentFilter(desktopIndependentWindow: window)
+    }
+
+    private func buildConfiguration(for resolution: Resolution) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        config.capturesAudio = false
+        config.showsCursor = false
+        config.queueDepth = 3
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, settings.fps)))
+        config.scalesToFit = true
+        let size = Self.captureSize(windowFrame: resolution.window.frame, maxWidth: settings.maxWidth)
+        config.width = size.width
+        config.height = size.height
+        return config
+    }
+
+    /// Stream dimensions for a window: at most `maxWidth`, the window's
+    /// aspect, at least 240 high, even (ScreenCaptureKit wants even sizes).
+    static func captureSize(windowFrame: CGRect, maxWidth: Int) -> (width: Int, height: Int) {
+        var width = maxWidth
+        var height = Int(Double(maxWidth) * 9.0 / 16.0)
+        if windowFrame.width > 0 {
+            let aspect = windowFrame.height / windowFrame.width
+            width = min(maxWidth, Int(windowFrame.width))
+            height = max(240, Int(Double(width) * aspect))
+        }
+        return (width - (width % 2), height - (height % 2))
+    }
+
+    // MARK: - Frame handling
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid else { return }
+
+        // ScreenCaptureKit sends idle/blank/suppressed frames alongside real
+        // ones. Encoding those is how a "slide" turns out to be a grey
+        // rectangle, so only `.complete` frames are considered (gotcha #20).
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let attachment = attachments.first,
+              let rawStatus = attachment[.status] as? Int,
+              let status = SCFrameStatus(rawValue: rawStatus),
+              status == .complete else { return }
+
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        // Detached inside the callback: the pixel buffer dies with it.
+        guard let reduced = FrameHasher.reduce(pixelBuffer) else { return }
+
+        // A black frame is a window minimised or mid-redraw, not a slide.
+        guard reduced.meanLuminance > settings.blankLuminance else { return }
+
+        latestImage = reduced.image
+        settler.offer(reduced.image, hash: reduced.hash, atMs: Date().timeIntervalSince1970 * 1000)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        sink.stderr("ERROR: slide stream stopped: \(error.localizedDescription)")
+        emitEvent(["event": "stream-died", "detail": error.localizedDescription])
+        // The helper exited here (no flush); release what that exit released.
+        abandon()
+        sink.streamDied()
+    }
+
+    // MARK: - Output
+
+    private func prepareOutputDirectory() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: settings.outputDirectory, withIntermediateDirectories: true)
+        let csvPath = (settings.outputDirectory as NSString).appendingPathComponent("slides.csv")
+        if !fm.fileExists(atPath: csvPath) {
+            try "offset_ms,file,width,height,mode,source\n".write(toFile: csvPath, atomically: true, encoding: .utf8)
+        }
+        csvHandle = FileHandle(forWritingAtPath: csvPath)
+        csvHandle?.seekToEndOfFile()
+
+        if settings.speakerSampleMs > 0 {
+            let textPath = (settings.outputDirectory as NSString).appendingPathComponent("screen_text.csv")
+            if !fm.fileExists(atPath: textPath) {
+                try "offset_ms,mode,text\n".write(toFile: textPath, atomically: true, encoding: .utf8)
+            }
+            speakerHandle = FileHandle(forWritingAtPath: textPath)
+            speakerHandle?.seekToEndOfFile()
+        }
+    }
+
+    private func persist(image cgImage: CGImage, atMs nowMs: Double) {
+        let offsetMs = max(0, Int(nowMs - startEpochMs))
+        // The stream is already configured at or below maxWidth, so the frame
+        // arrives at its final size and no second scale is needed.
+        let scaled = CIImage(cgImage: cgImage)
+
+        let name = String(format: "slide-%03d-%08d.jpg", slideIndex, offsetMs)
+        let path = (settings.outputDirectory as NSString).appendingPathComponent(name)
+
+        do {
+            try ciContext.writeJPEGRepresentation(
+                of: scaled,
+                to: URL(fileURLWithPath: path),
+                colorSpace: CGColorSpaceCreateDeviceRGB(),
+                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: settings.jpegQuality]
+            )
+        } catch {
+            sink.stderr("WARNING: could not write \(name): \(error.localizedDescription)")
+            return
+        }
+
+        let mode = currentResolution?.mode ?? "unknown"
+        let source = (currentResolution?.describedTitle ?? "").replacingOccurrences(of: "\"", with: "'")
+        let row = "\(offsetMs),\(name),\(Int(scaled.extent.width)),\(Int(scaled.extent.height)),\(mode),\"\(source)\"\n"
+        csvHandle?.write(Data(row.utf8))
+
+        slideIndex += 1
+        sink.stderr("STATUS: kept \(name) (\(mode))")
+        emitEvent(["event": "keyframe", "file": name, "offsetMs": String(offsetMs), "mode": mode])
+    }
+
+    /// One-line JSON on stdout, so the parent can record decisions without
+    /// parsing prose out of stderr.
+    private func emitEvent(_ payload: [String: String]) {
+        guard let line = slideEventLine(payload) else { return }
+        sink.stdout(line)
+    }
+}
