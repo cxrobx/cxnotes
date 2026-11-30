@@ -226,8 +226,9 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         }
         frameQueue.sync {
             // A slide showing when the meeting ends is still a slide — let the
-            // pending frame land before the handle closes.
-            settler.settle()
+            // pending frame land before the handle closes. Not after a kill:
+            // a killed capture writes nothing more.
+            if abandoned { settler.cancel() } else { settler.settle() }
             try? csvHandle?.close()
             csvHandle = nil
             try? speakerHandle?.close()
@@ -236,17 +237,28 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         sink.stderr("STATUS: slide capture stopped after \(slideIndex) keyframes")
     }
 
+    /// Set by `abandon()` before anything else; every write path checks it.
+    private let abandonLock = NSLock()
+    private var _abandoned = false
+    private var abandoned: Bool { abandonLock.withLock { _abandoned } }
+
     /// SIGKILL: stop everything without waiting and without flushing.
+    ///
+    /// The flag is set FIRST and synchronously, so once this returns no new
+    /// frame, settle, JPEG or CSV row is written — the exit reported after it
+    /// means the inventory on disk is final. The cleanup itself stays async:
+    /// a `frameQueue.sync` here made a kill wait behind JPEG encoding (and
+    /// could re-enter the queue from a stream-death callback), which blocked
+    /// the recording's stop (fifth review, items 2 and 4).
     func abandon() {
+        abandonLock.withLock { _abandoned = true }
         let dying = life.requestStop()
         reresolveTimer?.cancel()
         reresolveTimer = nil
         speakerTimer?.cancel()
         speakerTimer = nil
         dying?.stopCapture { _ in }
-        // Synchronously: once this returns no frame can be written, so the
-        // exit reported after it means the inventory on disk is final.
-        frameQueue.sync { [self] in
+        frameQueue.async { [self] in
             settler.cancel()
             try? csvHandle?.close()
             csvHandle = nil
@@ -275,7 +287,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     }
 
     private func sampleScreenText() {
-        guard let image = latestImage, speakerHandle != nil else { return }
+        guard !abandoned, let image = latestImage, speakerHandle != nil else { return }
         let offsetMs = max(0, Int(Date().timeIntervalSince1970 * 1000 - startEpochMs))
         let mode = currentResolution?.mode ?? "unknown"
 
@@ -298,7 +310,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 .joined(separator: "|")
 
             self?.frameQueue.async {
-                guard let self, let handle = self.speakerHandle else { return }
+                guard let self, !self.abandoned, let handle = self.speakerHandle else { return }
                 // A static screen produces the same sample every tick; one row
                 // per CHANGE is all the timeline needs.
                 guard joined != self.lastSpeakerLine else { return }
@@ -430,7 +442,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     // MARK: - Frame handling
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sampleBuffer.isValid else { return }
+        guard type == .screen, sampleBuffer.isValid, !abandoned else { return }
 
         // ScreenCaptureKit sends idle/blank/suppressed frames alongside real
         // ones. Encoding those is how a "slide" turns out to be a grey
@@ -483,6 +495,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     }
 
     private func persist(image cgImage: CGImage, atMs nowMs: Double) {
+        guard !abandoned else { return }
         let offsetMs = max(0, Int(nowMs - startEpochMs))
         // The stream is already configured at or below maxWidth, so the frame
         // arrives at its final size and no second scale is needed.
@@ -507,6 +520,8 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         let source = (currentResolution?.describedTitle ?? "").replacingOccurrences(of: "\"", with: "'")
         let row = "\(offsetMs),\(name),\(Int(scaled.extent.width)),\(Int(scaled.extent.height)),\(mode),\"\(source)\"\n"
         // Throwing API (see the speaker rows): a full disk loses the row, not the app.
+        // Re-checked: a kill can land while the JPEG was being encoded.
+        guard !abandoned else { return }
         try? csvHandle?.write(contentsOf: Data(row.utf8))
 
         slideIndex += 1

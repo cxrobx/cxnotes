@@ -71,3 +71,66 @@ final class FourthReviewKillOrderTests: XCTestCase {
         XCTAssertTrue(observedAtExit.isSet, "the exit was visible before the teardown finished")
     }
 }
+
+/// Fifth review, item 3: a kill in progress owns the handle's outcome.
+final class FifthReviewKillTests: XCTestCase {
+    func testAGracefulFinishCannotWinWhileAKillAbandons() {
+        let handle = InProcessHelperHandle(kind: .slides, io: HelperIO())
+        let inAbandon = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        handle.onForceKill { inAbandon.signal(); _ = release.wait(timeout: .now() + 2) }
+        let killer = Thread { handle.forceKill() }
+        killer.start()
+        XCTAssertEqual(inAbandon.wait(timeout: .now() + 2), .success)
+        handle.finish(0)                          // a graceful stop completes meanwhile
+        XCTAssertNil(handle.exitStatus, "the kill has not finished; nothing may claim the outcome")
+        release.signal()
+        let deadline = Date().addingTimeInterval(2)
+        while handle.exitStatus == nil && Date() < deadline { usleep(1000) }
+        XCTAssertEqual(handle.exitStatus, SIGKILL)
+    }
+
+    func testASecondKillDoesNotReenterAbandon() {
+        let handle = InProcessHelperHandle(kind: .slides, io: HelperIO())
+        let calls = LockedCounter()
+        let release = DispatchSemaphore(value: 0)
+        handle.onForceKill { calls.bump(); _ = release.wait(timeout: .now() + 2) }
+        let first = Thread { handle.forceKill() }
+        first.start()
+        while calls.value == 0 { usleep(500) }
+        handle.forceKill()                        // returns at once: already killing
+        XCTAssertEqual(calls.value, 1)
+        XCTAssertNil(handle.exitStatus)
+        release.signal()
+        let deadline = Date().addingTimeInterval(2)
+        while handle.exitStatus == nil && Date() < deadline { usleep(1000) }
+        XCTAssertEqual(handle.exitStatus, SIGKILL)
+        XCTAssertEqual(calls.value, 1)
+    }
+}
+
+final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func bump() { lock.withLock { n += 1 } }
+    var value: Int { lock.withLock { n } }
+}
+
+/// Fifth review, item 5: a stop that did not complete is not a clean exit.
+final class FifthReviewStopExitTests: XCTestCase {
+    func testAStopWithTeardownPendingDoesNotExitZero() throws {
+        let dir = NSTemporaryDirectory() + "cxnotes-sck-\(UUID().uuidString)"
+        FS.mkdirp(dir)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let path = join(dir, "system.wav")
+        let audio = Box<FakeAudioCapture?>(nil)
+        let io = CapturedIO()
+        let handle = try helpers(.test(audio: audio)).startInProcess(.sckAudio, arguments: [path], io: io.io)
+        XCTAssertTrue(io.waitFor { $0.stderr.contains { $0.contains("STATUS: Capturing system audio") } })
+        audio.value?.stopError = CaptureError.teardownPending
+        handle.terminate()
+        wait(for: [io.exited], timeout: 5)
+        XCTAssertEqual(io.exitCode, CaptureHelperKind.exitError, "the recorder must not read 0 as 'the WAV is final'")
+        XCTAssertTrue(io.stderr.contains { $0.contains("had not finished stopping") })
+    }
+}

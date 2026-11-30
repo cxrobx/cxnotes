@@ -130,10 +130,15 @@ enum SCKAudioHelper {
             Task {
                 do {
                     try await capture.stop()
+                    handle.finish(0)
                 } catch {
+                    // A stop that did not complete is not a clean exit: the
+                    // recorder must not read 0 as "the WAV is final" (fifth
+                    // review, item 5). The binary exited 0 here because it
+                    // could not observe its own teardown; in-process we can.
                     handle.err("ERROR: Failed to stop capture: \(error.localizedDescription)")
+                    handle.finish(CaptureHelperKind.exitError)
                 }
-                handle.finish(0)
             }
         }
         handle.onForceKill { capture.abandon() }

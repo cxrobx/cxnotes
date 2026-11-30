@@ -105,7 +105,9 @@ public final class InProcessHelperHandle: HelperHandle, @unchecked Sendable {
     /// streams with it; an abandoned in-process one would keep running).
     public func forceKill() {
         lock.lock()
-        if status != nil { lock.unlock(); return }
+        // Once: a second kill must not re-enter abandon while the first is
+        // still in it (fifth review, item 3).
+        if status != nil || forceKilled { lock.unlock(); return }
         let handler = forceKillHandler
         unhandledSignal = SIGKILL
         forceKilled = true
@@ -165,6 +167,10 @@ public final class InProcessHelperHandle: HelperHandle, @unchecked Sendable {
     func finish(_ code: Int32) {
         lock.lock()
         if status != nil { lock.unlock(); return }
+        // A kill in progress owns the outcome: a graceful stop that completes
+        // while abandon is still running must not publish 0 over it (fifth
+        // review, item 3). Only the kill's own SIGKILL finishes the handle.
+        if forceKilled && code != SIGKILL { lock.unlock(); return }
         status = code
         let pending = waiters
         waiters = []

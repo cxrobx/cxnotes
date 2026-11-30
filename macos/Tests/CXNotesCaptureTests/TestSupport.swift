@@ -72,8 +72,11 @@ final class FakeAudioCapture: SystemAudioCapturing, @unchecked Sendable {
         sink.stderr("STATUS: Recording started")
     }
 
+    /// Thrown by `stop()` (e.g. a teardown still pending at the deadline).
+    var stopError: Error?
     func stop() async throws {
         stopped = true
+        if let stopError { throw stopError }
         try writer?.finalise()
         sink.stderr("STATUS: Recording stopped")
     }

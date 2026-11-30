@@ -18,6 +18,9 @@ enum CaptureError: Error, LocalizedError {
     case fileCreationFailed(String)
     case bufferCopyFailed
     case alreadyRunning
+    /// The stop deadline passed while a rejected start was still tearing its
+    /// stream down; the WAV is finalised when that completes.
+    case teardownPending
 
     var errorDescription: String? {
         switch self {
@@ -33,6 +36,8 @@ enum CaptureError: Error, LocalizedError {
             return "Failed to copy audio buffer data."
         case .alreadyRunning:
             return "Audio capture is already running."
+        case .teardownPending:
+            return "The audio stream had not finished stopping by the deadline; the WAV is finalised when it does."
         }
     }
 }
@@ -392,12 +397,12 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
             stopFilterRefresh()
             if await life.waitForStartToSettle() {
                 try? finaliseWriter()
-            } else {
-                // The starter still owns its stream and finalises the WAV when
-                // ScreenCaptureKit lets it go; finalising here would race it.
-                sink.stderr("WARNING: stream teardown still pending after the stop deadline; the WAV is finalised when it completes")
+                return
             }
-            return
+            // The starter still owns its stream and finalises the WAV when
+            // ScreenCaptureKit lets it go; finalising here would race it. Not
+            // a clean stop, so not a clean exit (fifth review, item 5).
+            throw CaptureError.teardownPending
         }
         stopFilterRefresh()
 
