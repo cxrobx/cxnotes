@@ -14,27 +14,27 @@
   ],
   "categoryByDestination": [
     {
-      "folder": "Projects/CXVentures/Clients/ACM/Meetings",
+      "folder": "Projects/Brightlake/Clients/ACM/Meetings",
       "code": "ACM"
     },
     {
-      "folder": "Projects/CXVentures/Clients/QRS/Meetings",
+      "folder": "Projects/Brightlake/Clients/QRS/Meetings",
       "code": "QRS"
     },
     {
-      "folder": "Projects/CXVentures/Clients/IBX/Meetings",
+      "folder": "Projects/Brightlake/Clients/IBX/Meetings",
       "code": "IBX"
     },
     {
-      "folder": "Projects/CXVentures/Clients/NXT/Meetings",
-      "code": "NXT"
+      "folder": "Projects/Brightlake/Clients/ZPR/Meetings",
+      "code": "ZPR"
     },
     {
-      "folder": "Projects/CXVentures/Ventures/Artist Advisory/Calls",
+      "folder": "Projects/Brightlake/Ventures/Artist Advisory/Calls",
       "code": "AA"
     },
     {
-      "folder": "Projects/CXVentures/Ventures/BuildersBuddy/Calls",
+      "folder": "Projects/Brightlake/Ventures/BuildersBuddy/Calls",
       "code": "BB"
     },
     {
@@ -66,8 +66,8 @@
     {
       "code": "OIQ",
       "keywords": [
-        "orchid iq",
-        "orchidiq",
+        "quince iq",
+        "quinceiq",
         "oiq"
       ]
     },
@@ -95,24 +95,24 @@
       ]
     },
     {
-      "code": "CXV",
+      "code": "BRL",
       "keywords": [
         "cxv",
         "cx ventures",
-        "cxventures"
+        "brightlake"
       ]
     }
   ],
   "discoveryGroups": [
     {
-      "parent": "Projects/CXVentures/Clients",
+      "parent": "Projects/Brightlake/Clients",
       "subdirs": [
         "Meetings",
         "Calls"
       ]
     },
     {
-      "parent": "Projects/CXVentures/Ventures",
+      "parent": "Projects/Brightlake/Ventures",
       "subdirs": [
         "Calls",
         "Meetings"

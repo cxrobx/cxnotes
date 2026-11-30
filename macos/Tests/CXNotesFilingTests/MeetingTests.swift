@@ -42,7 +42,7 @@ final class MeetingFilterTests: XCTestCase {
     }
 
     func testMeetingWorthyBypassesOnlyTheAttendeeRule() {
-        XCTAssertTrue(MeetingFilter.passes(ev(title: "NXT Zoom Meeting", attendees: [], worthy: true)))
+        XCTAssertTrue(MeetingFilter.passes(ev(title: "ZPR Zoom Meeting", attendees: [], worthy: true)))
         XCTAssertFalse(MeetingFilter.passes(ev(allDay: true, attendees: [], worthy: true)))
         XCTAssertFalse(MeetingFilter.passes(ev(declined: true, attendees: [], worthy: true)))
         XCTAssertFalse(MeetingFilter.passes(ev(title: "Lunch break", attendees: [], worthy: true), denylist: ["Lunch"]))

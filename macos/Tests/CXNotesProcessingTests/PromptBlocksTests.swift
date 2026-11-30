@@ -43,8 +43,8 @@ final class MeetingContextBlockTests: XCTestCase {
     }
 
     func testTitleAndAgendaWithoutParticipantGuidance() {
-        let block = render(["title": "NXT Sync", "agenda": "Publishing and access"])
-        XCTAssertMatches(block, "- Meeting title: NXT Sync")
+        let block = render(["title": "ZPR Sync", "agenda": "Publishing and access"])
+        XCTAssertMatches(block, "- Meeting title: ZPR Sync")
         XCTAssertMatches(block, "- Agenda/notes: Publishing and access")
         XCTAssertMatches(block, "Reference the agenda topics")
         XCTAssertNotMatches(block, "SPELLING REFERENCE")
@@ -52,21 +52,21 @@ final class MeetingContextBlockTests: XCTestCase {
     }
 
     func testNoAgendaMeansNoAgendaInstruction() {
-        let block = render(["title": "NXT Sync"])
-        XCTAssertMatches(block, "- Meeting title: NXT Sync")
+        let block = render(["title": "ZPR Sync"])
+        XCTAssertMatches(block, "- Meeting title: ZPR Sync")
         XCTAssertNotMatches(block, "Reference the agenda topics")
     }
 
     func testEveryFieldTogether() {
-        let block = render(["title": "NXT Sync", "participants": "Evan Lewis", "agenda": "Access and next steps"], "Audience")
-        XCTAssertMatches(block, "- Meeting title: NXT Sync")
+        let block = render(["title": "ZPR Sync", "participants": "Evan Lewis", "agenda": "Access and next steps"], "Audience")
+        XCTAssertMatches(block, "- Meeting title: ZPR Sync")
         XCTAssertMatches(block, "- Invited .*: Evan Lewis")
         XCTAssertMatches(block, "- Agenda/notes: Access and next steps")
         XCTAssertMatches(block, "known before the meeting started")
     }
 
     func testWhitespaceOnlyFieldsAreDropped() {
-        let block = render(["title": "NXT Sync", "participants": "   ", "agenda": ""])
+        let block = render(["title": "ZPR Sync", "participants": "   ", "agenda": ""])
         XCTAssertNotMatches(block, "Invited")
         XCTAssertNotMatches(block, "Agenda/notes")
     }

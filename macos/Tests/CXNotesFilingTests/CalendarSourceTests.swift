@@ -118,7 +118,7 @@ final class CxmailSourceTests: XCTestCase {
 
     var rows: [[String: JSONValue]] {
         [
-            ["id": 58, "summary": "NXT / Synergy Catalyst Advisors Zoom Meeting", "description": "https://us02web.zoom.us/j/88316438982",
+            ["id": 58, "summary": "ZPR / Synergy Catalyst Advisors Zoom Meeting", "description": "https://us02web.zoom.us/j/88316438982",
              "location": "", "dtstart": "2026-06-17T14:00:00Z", "dtend": nil, "organizer_name": "", "organizer_email": "",
              "status": "", "method": nil, "rsvp_status": "needs-action", "source": "detected", "confidence": 0.95, "raw_ics": nil],
             ["id": 31, "summary": "Therapy Session", "description": "", "location": "", "dtstart": "2026-06-17T14:30:00Z",
@@ -138,7 +138,7 @@ final class CxmailSourceTests: XCTestCase {
         let d = r.events[0]
         XCTAssertEqual(d.id, "cxmail-58")
         let startMin = Int(iso("2026-06-17T14:00:00Z").timeIntervalSince1970 * 1000) / 60000
-        XCTAssertEqual(d.occurrenceFingerprint, "cxmail:nxt / synergy catalyst advisors zoom meeting|\(startMin):2026-06-17T14:00:00.000Z")
+        XCTAssertEqual(d.occurrenceFingerprint, "cxmail:zpr / synergy catalyst advisors zoom meeting|\(startMin):2026-06-17T14:00:00.000Z")
         XCTAssertEqual(d.startTime, "2026-06-17T14:00:00.000Z")
         XCTAssertEqual(d.endTime, "2026-06-17T15:00:00.000Z", "null dtend → start + 60m")
         XCTAssertTrue(d.meetingWorthy)
@@ -302,7 +302,7 @@ final class CxmailSourceTests: XCTestCase {
     func testNullUidDetectedRowsDoNotCollapse() async {
         let base: [String: JSONValue] = ["dtend": nil, "method": nil, "source": "detected", "confidence": 0.95,
                                          "created_at": "2026-06-17T00:00:00Z", "raw_ics": nil, "event_uid": nil]
-        var a = base; a["id"] = 40; a["summary"] = "Zoom with NXT"; a["dtstart"] = "2026-06-17T14:00:00Z"
+        var a = base; a["id"] = 40; a["summary"] = "Zoom with ZPR"; a["dtstart"] = "2026-06-17T14:00:00Z"
         var b = base; b["id"] = 41; b["summary"] = "Zoom with Synergy"; b["dtstart"] = "2026-06-17T14:30:00Z"
         let (src, _) = makeCxmail(rows: [a, b], now: NOW)
         let r = await src.getUpcomingEvents(windowMinutes: 720)
@@ -403,40 +403,40 @@ final class AttendeeMergeTests: XCTestCase {
     func who(_ email: String, name: String = "", role: String = "", status: String = "unknown", me: Bool = false) -> CalendarAttendee {
         CalendarAttendee(name: name, email: email, role: role, status: status, isCurrentUser: me)
     }
-    let base = CalendarEvent(title: "NXT sync", startTime: "2026-08-21T14:00:00.000Z")
+    let base = CalendarEvent(title: "ZPR sync", startTime: "2026-08-21T14:00:00.000Z")
 
     func testNormaliseTitle() {
-        XCTAssertEqual(AttendeeMerge.normaliseTitle("NXT Training Academy Studio — Access and Next Steps"),
-                       AttendeeMerge.normaliseTitle("NXT Training Academy Studio - Access and Next Steps"))
+        XCTAssertEqual(AttendeeMerge.normaliseTitle("ZPR Training Academy Studio — Access and Next Steps"),
+                       AttendeeMerge.normaliseTitle("ZPR Training Academy Studio - Access and Next Steps"))
         XCTAssertEqual(AttendeeMerge.normaliseTitle("Accepted: Weekly sync"), "weekly sync")
         XCTAssertEqual(AttendeeMerge.normaliseTitle("Updated invitation: Accepted: Weekly sync"), "weekly sync")
         XCTAssertEqual(AttendeeMerge.normaliseTitle("Cancelled: Weekly sync"), "weekly sync")
-        XCTAssertNotEqual(AttendeeMerge.normaliseTitle("NXT sync"), AttendeeMerge.normaliseTitle("QRS sync"))
+        XCTAssertNotEqual(AttendeeMerge.normaliseTitle("ZPR sync"), AttendeeMerge.normaliseTitle("QRS sync"))
     }
 
     func testFindMatch() {
-        let skew = CalendarEvent(title: "NXT sync", startTime: "2026-08-21T14:00:30.000Z")
+        let skew = CalendarEvent(title: "ZPR sync", startTime: "2026-08-21T14:00:30.000Z")
         XCTAssertEqual(AttendeeMerge.findMatch(base, [skew]), skew)
-        XCTAssertNil(AttendeeMerge.findMatch(base, [CalendarEvent(title: "NXT sync", startTime: "2026-08-21T14:30:00.000Z")]))
-        let a = CalendarEvent(title: "NXT sync", startTime: "2026-08-21T14:00:00.000Z", attendees: [who("a@x.com")])
-        let b = CalendarEvent(title: "NXT sync", startTime: "2026-08-21T14:00:00.000Z", attendees: [who("b@x.com")])
+        XCTAssertNil(AttendeeMerge.findMatch(base, [CalendarEvent(title: "ZPR sync", startTime: "2026-08-21T14:30:00.000Z")]))
+        let a = CalendarEvent(title: "ZPR sync", startTime: "2026-08-21T14:00:00.000Z", attendees: [who("a@x.com")])
+        let b = CalendarEvent(title: "ZPR sync", startTime: "2026-08-21T14:00:00.000Z", attendees: [who("b@x.com")])
         XCTAssertNil(AttendeeMerge.findMatch(base, [a, b]), "a tie enriches nothing")
         XCTAssertNil(AttendeeMerge.findMatch(CalendarEvent(title: "", startTime: base.startTime), [base]))
-        XCTAssertNil(AttendeeMerge.findMatch(CalendarEvent(title: "NXT sync", startTime: "not-a-date"), [base]))
+        XCTAssertNil(AttendeeMerge.findMatch(CalendarEvent(title: "ZPR sync", startTime: "not-a-date"), [base]))
         XCTAssertNil(AttendeeMerge.findMatch(base, []))
         XCTAssertNil(AttendeeMerge.findMatch(base, nil))
     }
 
     func testMergeAttendees() {
         let merged = AttendeeMerge.mergeAttendees([who("evan@ibexco06.example", name: "Evan Lewis", status: "accepted")],
-                                                  [who("tony@nxtcompany.example", name: "Tony Richards", status: "pending")])
-        XCTAssertEqual(merged.map(\.email), ["evan@ibexco06.example", "tony@nxtcompany.example"])
+                                                  [who("tony@zprcompany.example", name: "Tony Richards", status: "pending")])
+        XCTAssertEqual(merged.map(\.email), ["evan@ibexco06.example", "tony@zprcompany.example"])
         let me = AttendeeMerge.mergeAttendees([who("chris@example.org")], [who("chris@example.org", me: true)])
         XCTAssertEqual(me.count, 1)
         XCTAssertTrue(me[0].isCurrentUser, "the user never ends up in their own participant list")
         XCTAssertEqual(AttendeeMerge.mergeAttendees([who("Evan@Ibexco06.example")], [who("evan@ibexco06.example")]).count, 1)
-        let filled = AttendeeMerge.mergeAttendees([who("tony@nxtcompany.example")],
-                                                  [who("tony@nxtcompany.example", name: "Tony Richards", role: "required", status: "pending")])
+        let filled = AttendeeMerge.mergeAttendees([who("tony@zprcompany.example")],
+                                                  [who("tony@zprcompany.example", name: "Tony Richards", role: "required", status: "pending")])
         XCTAssertEqual(filled[0].name, "Tony Richards")
         XCTAssertEqual(filled[0].status, "pending")
         XCTAssertEqual(filled[0].role, "required")
@@ -446,18 +446,18 @@ final class AttendeeMergeTests: XCTestCase {
     }
 
     func testEnrichRecoversNonRespondersGotcha21() {
-        let fromMail = CalendarEvent(title: "NXT Training Academy Studio — Access and Next Steps", startTime: "2026-08-21T14:00:00.000Z",
+        let fromMail = CalendarEvent(title: "ZPR Training Academy Studio — Access and Next Steps", startTime: "2026-08-21T14:00:00.000Z",
                                      attendees: [who("evan@ibexco06.example", name: "Evan Lewis", status: "accepted"),
                                                  who("dominic@acmecatalystadvisors.example", name: "Dominic Sawyer", status: "accepted")])
-        let fromEK = CalendarEvent(title: "NXT Training Academy Studio - Access and Next Steps", startTime: "2026-08-21T14:00:30.000Z",
+        let fromEK = CalendarEvent(title: "ZPR Training Academy Studio - Access and Next Steps", startTime: "2026-08-21T14:00:30.000Z",
                                    attendees: [who("chris@example.org", me: true),
-                                               who("tony@nxtcompany.example", name: "Tony Richards", status: "pending"),
-                                               who("victor@nxtcompany.example", name: "Victor", status: "pending"),
+                                               who("tony@zprcompany.example", name: "Tony Richards", status: "pending"),
+                                               who("victor@zprcompany.example", name: "Victor", status: "pending"),
                                                who("evan@ibexco06.example", name: "Evan Lewis", status: "accepted")])
         let out = AttendeeMerge.enrichEvent(fromMail, [fromEK])
         let emails = out.attendees.map(\.email)
-        XCTAssertTrue(emails.contains("tony@nxtcompany.example"), "the non-responder is recovered")
-        XCTAssertTrue(emails.contains("victor@nxtcompany.example"))
+        XCTAssertTrue(emails.contains("tony@zprcompany.example"), "the non-responder is recovered")
+        XCTAssertTrue(emails.contains("victor@zprcompany.example"))
         XCTAssertEqual(emails.count, 5)
         XCTAssertEqual(out.attendeesCompletedFrom, "macos")
     }
@@ -554,7 +554,7 @@ final class FallbackSourceTests: XCTestCase {
 
     // Attendee completion from EventKit
 
-    static let event = CalendarEvent(title: "NXT sync", startTime: "2026-08-21T14:00:00.000Z")
+    static let event = CalendarEvent(title: "ZPR sync", startTime: "2026-08-21T14:00:00.000Z")
     static func person(_ e: String) -> CalendarAttendee { CalendarAttendee(name: "", email: e, role: "", status: "unknown") }
 
     final class Clock: @unchecked Sendable { var ms: Double = 1000 }
@@ -562,7 +562,7 @@ final class FallbackSourceTests: XCTestCase {
     func completing(macosPermission: CalendarPermission = .granted, macosFails: Bool = false, mode: String = "auto")
         -> (FallbackCalendarSource, StubSource, StubSource, Clock) {
         var one = Self.event; one.attendees = [Self.person("evan@ibexco06.example")]
-        var two = Self.event; two.attendees = [Self.person("evan@ibexco06.example"), Self.person("tony@nxtcompany.example")]
+        var two = Self.event; two.attendees = [Self.person("evan@ibexco06.example"), Self.person("tony@zprcompany.example")]
         let cx = StubSource("cxmail", upcoming: { [one] _ in UpcomingEventsResult(events: [one]) },
                             current: { [one] in CurrentEventResult(event: one) })
         let mac = StubSource("macos", permission: macosPermission,
@@ -577,9 +577,9 @@ final class FallbackSourceTests: XCTestCase {
         let (src, _, _, _) = completing()
         _ = await src.ensurePermission()
         let u = await src.getUpcomingEvents(windowMinutes: 30)
-        XCTAssertEqual(u.events[0].attendees.map(\.email), ["evan@ibexco06.example", "tony@nxtcompany.example"])
+        XCTAssertEqual(u.events[0].attendees.map(\.email), ["evan@ibexco06.example", "tony@zprcompany.example"])
         let c = await src.getCurrentEvent()
-        XCTAssertTrue(c.event!.attendees.contains { $0.email == "tony@nxtcompany.example" })
+        XCTAssertTrue(c.event!.attendees.contains { $0.email == "tony@zprcompany.example" })
     }
 
     func testDeniedEventKitCostsOnlyTheCompletion() async {

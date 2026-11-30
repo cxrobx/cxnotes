@@ -29,7 +29,7 @@ final class SummariserTests: XCTestCase {
 
     func testFlatLegacyExportStableNameAtRootOverwrites() throws {
         let f = makeFixture()
-        let options = ExportOptions(title: "NXT Sync", participants: "Chris, Tony", startTime: "2026-07-20T10:00:00")
+        let options = ExportOptions(title: "ZPR Sync", participants: "Chris, Tony", startTime: "2026-07-20T10:00:00")
         let first = try XCTUnwrap(try export(f.notesPath, f.vaultDir, options))
         XCTAssertEqual(first.deletingLastPathComponent, f.vaultDir.resolvedPath, "flat export lands at the root")
         XCTAssertEqual(first.lastPathComponent, "Tony 07.20.26.md")
@@ -43,18 +43,18 @@ final class SummariserTests: XCTestCase {
     func testSubdirectoryExportCreatesFolder() throws {
         let f = makeFixture()
         let exported = try XCTUnwrap(try export(f.notesPath, f.vaultDir, ExportOptions(
-            title: "NXT Sync", startTime: "2026-07-20T10:00:00", subdirectory: "Projects/CXVentures/Clients/NXT/Meetings")))
-        XCTAssertEqual(exported.deletingLastPathComponent, join(f.vaultDir.resolvedPath, "Projects/CXVentures/Clients/NXT/Meetings"))
+            title: "ZPR Sync", startTime: "2026-07-20T10:00:00", subdirectory: "Projects/Brightlake/Clients/ZPR/Meetings")))
+        XCTAssertEqual(exported.deletingLastPathComponent, join(f.vaultDir.resolvedPath, "Projects/Brightlake/Clients/ZPR/Meetings"))
         XCTAssertTrue(FS.exists(exported))
     }
 
     func testSubdirectoryCollisionGetsSuffix() throws {
         let f = makeFixture()
-        let options = ExportOptions(title: "NXT Sync", startTime: "2026-07-20T10:00:00", subdirectory: "Meetings")
+        let options = ExportOptions(title: "ZPR Sync", startTime: "2026-07-20T10:00:00", subdirectory: "Meetings")
         let first = try XCTUnwrap(try export(f.notesPath, f.vaultDir, options))
         let second = try XCTUnwrap(try export(f.notesPath, f.vaultDir, options))
         XCTAssertNotEqual(second, first)
-        XCTAssertEqual(second.lastPathComponent, "NXT Sync 07.20.26 2.md")
+        XCTAssertEqual(second.lastPathComponent, "ZPR Sync 07.20.26 2.md")
         XCTAssertTrue(FS.exists(first) && FS.exists(second), "both notes kept")
     }
 
@@ -63,7 +63,7 @@ final class SummariserTests: XCTestCase {
         let existing = join(f.root, "somewhere", "Existing Note.md")
         FS.writeText("old", to: existing)
         let exported = try export(f.notesPath, f.vaultDir, ExportOptions(
-            title: "NXT Sync", existingPath: existing, subdirectory: "Projects/CXVentures/Clients/NXT/Meetings"))
+            title: "ZPR Sync", existingPath: existing, subdirectory: "Projects/Brightlake/Clients/ZPR/Meetings"))
         XCTAssertEqual(exported, existing.resolvedPath, "reprocess overwrites in place")
         XCTAssertEqual(FS.readText(existing), "# Meeting Notes\nHello.")
     }
@@ -159,8 +159,8 @@ final class SummariserTests: XCTestCase {
     // MARK: Category
 
     func testCategoryForDestinationDerivedFromFolder() {
-        XCTAssertEqual(NoteNaming.categoryForDestination("Projects/CXVentures/Clients/ACM/Meetings", profile: profile), "ACM")
-        XCTAssertEqual(NoteNaming.categoryForDestination("Projects/CXVentures/Ventures/Artist Advisory/Calls", profile: profile), "AA")
+        XCTAssertEqual(NoteNaming.categoryForDestination("Projects/Brightlake/Clients/ACM/Meetings", profile: profile), "ACM")
+        XCTAssertEqual(NoteNaming.categoryForDestination("Projects/Brightlake/Ventures/Artist Advisory/Calls", profile: profile), "AA")
         XCTAssertEqual(NoteNaming.categoryForDestination("Areas/Music/Sync", profile: profile), "SYNC", "longest prefix wins")
         XCTAssertEqual(NoteNaming.categoryForDestination("Areas/Music/Production Calls", profile: profile), "MUS")
         XCTAssertEqual(NoteNaming.categoryForDestination("Meetings", profile: profile), "", "the catch-all has no code")
@@ -169,20 +169,20 @@ final class SummariserTests: XCTestCase {
 
     func testCategoryForContentEarnsACodeOrNone() {
         func c(_ t: String, _ p: String) -> String { NoteNaming.categoryForContent(t, p, profile: profile) }
-        XCTAssertEqual(c("Orchid IQ sync", "Dominic"), "OIQ")
+        XCTAssertEqual(c("Quince IQ sync", "Dominic"), "OIQ")
         XCTAssertEqual(c("TeacherHero curriculum review", "Alexis"), "TH")
         XCTAssertEqual(c("Acme Consulting portal", ""), "ACM")
         XCTAssertEqual(c("business-development pipeline", ""), "BD")
-        XCTAssertEqual(c("CX Ventures planning", ""), "CXV")
-        XCTAssertEqual(c("CX Ventures Orchid IQ sync", ""), "OIQ", "the specific code beats CXV")
+        XCTAssertEqual(c("CX Ventures planning", ""), "BRL")
+        XCTAssertEqual(c("CX Ventures Quince IQ sync", ""), "OIQ", "the specific code beats BRL")
         XCTAssertEqual(c("Interview with Northwind", ""), "", "no evidence, no prefix")
         XCTAssertEqual(c("Fulton County Seminar", "Bruce, Amy"), "")
         XCTAssertEqual(c("Withdrawal", ""), "", "whole-token")
     }
 
     func testResolveCategoryFolderThenContentThenNothing() {
-        XCTAssertEqual(NoteNaming.resolveCategory(subdirectory: "Projects/CXVentures/Clients/ACM/Meetings", title: "Orchid IQ sync", profile: profile), "ACM")
-        XCTAssertEqual(NoteNaming.resolveCategory(subdirectory: "Meetings", title: "Orchid IQ sync", profile: profile), "OIQ")
+        XCTAssertEqual(NoteNaming.resolveCategory(subdirectory: "Projects/Brightlake/Clients/ACM/Meetings", title: "Quince IQ sync", profile: profile), "ACM")
+        XCTAssertEqual(NoteNaming.resolveCategory(subdirectory: "Meetings", title: "Quince IQ sync", profile: profile), "OIQ")
         XCTAssertEqual(NoteNaming.resolveCategory(subdirectory: "Meetings", title: "Interview with Northwind", profile: profile), "")
         XCTAssertEqual(NoteNaming.resolveCategory(profile: profile), "")
     }
@@ -224,18 +224,18 @@ final class SummariserTests: XCTestCase {
         XCTAssertEqual(NoteNaming.dedupeTitleAgainstPeople("Call w Dominic", ["Dominic"], "ACM", profile: profile), "")
         XCTAssertEqual(NoteNaming.dedupeTitleAgainstPeople("ACM", [], "ACM", profile: profile), "", "category not repeated")
         XCTAssertEqual(NoteNaming.dedupeTitleAgainstPeople("ACM Development", [], "ACM", profile: profile), "Dev", "topic alias")
-        XCTAssertEqual(NoteNaming.dedupeTitleAgainstPeople("business-development", [], "CXV", profile: profile), "Biz Dev")
+        XCTAssertEqual(NoteNaming.dedupeTitleAgainstPeople("business-development", [], "BRL", profile: profile), "Biz Dev")
     }
 
     // MARK: buildObsidianFilename
 
     func testCategoryWhoDate() {
         XCTAssertEqual(name(ExportOptions(title: "Call w Dominic", participants: "Chris, Dominic", startTime: "2026-06-17T14:00:00",
-                                          subdirectory: "Projects/CXVentures/Clients/ACM/Meetings")), "ACM Dominic 06.17.26.md")
+                                          subdirectory: "Projects/Brightlake/Clients/ACM/Meetings")), "ACM Dominic 06.17.26.md")
     }
 
     func testTwoCounterpartsNamedThreeBecomeEtAl() {
-        var base = ExportOptions(title: "ACM AI Portal Sync", startTime: "2026-07-31T14:00:00", subdirectory: "Projects/CXVentures/Clients/ACM/Meetings")
+        var base = ExportOptions(title: "ACM AI Portal Sync", startTime: "2026-07-31T14:00:00", subdirectory: "Projects/Brightlake/Clients/ACM/Meetings")
         base.participants = "Chris, Dominic, Michael"
         XCTAssertEqual(name(base), "ACM Dominic, Michael 07.31.26.md")
         base.participants = "Chris, Dominic, Michael, Amy"
@@ -254,7 +254,7 @@ final class SummariserTests: XCTestCase {
 
     func testFortyCharBudgetDateNeverTruncated() {
         let n = name(ExportOptions(title: "Quarterly Partner Portal Architecture Review And Roadmap Planning", participants: "Chris",
-                                   startTime: "2026-07-31T14:00:00", subdirectory: "Projects/CXVentures/Clients/ACM/Meetings"))
+                                   startTime: "2026-07-31T14:00:00", subdirectory: "Projects/Brightlake/Clients/ACM/Meetings"))
         XCTAssertLessThanOrEqual(n.jsLength, 40)
         XCTAssertTrue(n.hasSuffix(" 07.31.26.md"), "date must survive: \(n)")
         XCTAssertEqual(n, "ACM Quarterly Partner Portal 07.31.26.md", "the topic is truncated, not erased")
@@ -267,7 +267,7 @@ final class SummariserTests: XCTestCase {
 
     func testSingleWordWiderThanRoomIsSliced() {
         let n = name(ExportOptions(title: "Supercalifragilisticexpialidociousnessimoquantification", participants: "",
-                                   startTime: "2026-07-31T14:00:00", subdirectory: "Projects/CXVentures/Clients/ACM/Meetings"))
+                                   startTime: "2026-07-31T14:00:00", subdirectory: "Projects/Brightlake/Clients/ACM/Meetings"))
         XCTAssertEqual(n, "ACM Supercalifragilisticexpi 07.31.26.md")
         XCTAssertEqual(n.jsLength, 40)
     }
@@ -276,7 +276,7 @@ final class SummariserTests: XCTestCase {
         XCTAssertEqual(name(ExportOptions(title: "Fulton County Seminar", participants: "", startTime: "2026-08-20T14:00:00",
                                           subdirectory: "Meetings")), "Fulton County Seminar 08.20.26.md")
         XCTAssertEqual(name(ExportOptions(title: "CX Ventures planning", participants: "", startTime: "2026-07-07T14:00:00",
-                                          subdirectory: "Meetings")), "CXV Planning 07.07.26.md",
+                                          subdirectory: "Meetings")), "BRL Planning 07.07.26.md",
                        "the words that earned the code are not repeated")
     }
 
@@ -289,10 +289,10 @@ final class SummariserTests: XCTestCase {
 
     func testRestampReDerivesTheCode() {
         func r(_ f: String, _ s: String) -> String { NoteNaming.restampCategoryForDestination(f, subdirectory: s, profile: profile) }
-        XCTAssertEqual(r("CXV Dominic 06.17.26.md", "Projects/CXVentures/Clients/ACM/Meetings"), "ACM Dominic 06.17.26.md")
-        XCTAssertEqual(r("ACM Dominic 06.17.26 - transcript.md", "Projects/CXVentures/Clients/QRS/Meetings"), "QRS Dominic 06.17.26 - transcript.md")
+        XCTAssertEqual(r("BRL Dominic 06.17.26.md", "Projects/Brightlake/Clients/ACM/Meetings"), "ACM Dominic 06.17.26.md")
+        XCTAssertEqual(r("ACM Dominic 06.17.26 - transcript.md", "Projects/Brightlake/Clients/QRS/Meetings"), "QRS Dominic 06.17.26 - transcript.md")
         XCTAssertEqual(r("Legacy Note 06.17.26.md", "Areas/Music/Production Calls"), "MUS Legacy Note 06.17.26.md", "prepended, not mangled")
-        XCTAssertEqual(r("ACM Dominic 06.17.26.md", "Projects/CXVentures/Clients/ACM/Meetings"), "ACM Dominic 06.17.26.md", "idempotent")
+        XCTAssertEqual(r("ACM Dominic 06.17.26.md", "Projects/Brightlake/Clients/ACM/Meetings"), "ACM Dominic 06.17.26.md", "idempotent")
     }
 
     func testRestampIntoCatchAllKeepsContentCodeDropsFolderCode() {
