@@ -167,13 +167,21 @@ public final class CalendarSuggester: @unchecked Sendable {
 
     /// Bounded on-demand `current` query, so a slow helper never blocks banner
     /// creation. Nil on timeout or error.
+    ///
+    /// Scoped to the run it started in: one that outlives `stop()` must not
+    /// refill the cache stop() just cleared (third review, item 12).
     public func refreshCurrentEvent() async -> CalendarEvent? {
-        guard running else { return nil }
+        let gen: Int? = lock.locked { _running ? generation : nil }
+        guard let gen else { return nil }
         let src = source
         let result = await raceWithTimeout(seconds: Self.onDemandRefreshTimeout) { await src.getCurrentEvent() }
         guard let result, result.error == nil, let event = result.event else { return nil }
-        lock.locked { cachedCurrent = (event, now()) }
-        return event
+        let current: Bool = lock.locked {
+            guard _running, generation == gen else { return false }
+            cachedCurrent = (event, now())
+            return true
+        }
+        return current ? event : nil
     }
 
     func passesFilters(_ event: CalendarEvent) -> Bool {

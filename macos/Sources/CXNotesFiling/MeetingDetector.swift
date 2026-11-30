@@ -54,9 +54,12 @@ public final class MeetingDetector: @unchecked Sendable {
     /// detection in flight when the detector is paused (a recording started)
     /// cannot raise a banner afterwards.
     private var generation = 0
-    /// One poll at a time: a slow `pmset` must not let a second poll see the
-    /// same app as new and fire a duplicate banner.
-    private var polling = false
+    /// One poll at a time PER RUN: a slow `pmset` must not let a second poll
+    /// see the same app as new and fire a duplicate banner. Holds the
+    /// generation of the poll in flight, so a previous run's poll still out
+    /// across stop/start never drops the new run's immediate poll (third
+    /// review, item 12) — the stale one discards its own result anyway.
+    private var pollingGeneration: Int?
     private var timer: Cancellable?
     private var callback: (@Sendable (MeetingDetection) -> Void)?
     private struct ActiveApp { var firstDetectedAt: Double; var consecutiveMisses: Int; var fingerprint: String; var appFingerprint: String; var displayName: String }
@@ -150,12 +153,12 @@ public final class MeetingDetector: @unchecked Sendable {
 
     func poll(_ gen: Int) async {
         let claimed: Bool = lock.locked {
-            guard _running, generation == gen, !polling else { return false }
-            polling = true
+            guard _running, generation == gen, pollingGeneration != gen else { return false }
+            pollingGeneration = gen
             return true
         }
         guard claimed else { return }
-        defer { lock.locked { polling = false } }
+        defer { lock.locked { if pollingGeneration == gen { pollingGeneration = nil } } }
 
         // One pmset call per poll, shared across every detector.
         let assertions = await runPmset()
