@@ -163,7 +163,11 @@ public struct LLMRunner: Sendable {
             return ProviderSpec(
                 bin: "codex",
                 args: ["exec", "-m", model, "-c", "model_reasoning_effort=\"\(Self.codexReasoningEffort)\"",
-                       "--full-auto", "--skip-git-repo-check", "--ephemeral"],
+                       // Read-only sandbox: summarising needs no tools at all.
+                       // `--full-auto` was removed from Codex CLI (rejected with
+                       // exit 2 by 0.167+), which made every summary pay for a
+                       // failed Codex attempt before falling back.
+                       "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral"],
                 env: env, cwd: isolatedHome,
                 // Codex decorates stdout; strip colour then pull the assistant turn out.
                 postProcess: { Self.extractContent(Self.stripAnsi($0).jsTrim) })

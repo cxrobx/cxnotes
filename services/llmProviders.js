@@ -29,7 +29,7 @@ const PROVIDERS = Object.freeze({
     label: 'Codex',
     bin: 'codex',
     kind: 'subscription',
-    defaultModel: 'gpt-5.5',
+    defaultModel: 'gpt-6.1-sol',
     // Install hint. Codex is OpenAI's — it is NOT published under @anthropic-ai.
     install: 'npm install -g @openai/codex',
   }),
@@ -142,7 +142,7 @@ function describeNoProviderAvailable(preference, available = {}, opts = {}) {
  * Resolve the model for a provider: user override, else the pinned default.
  *
  * @param {string} id - Provider id
- * @param {object} [overrides] - { codex: 'gpt-5.5', ... }; blank = use default
+ * @param {object} [overrides] - { codex: 'gpt-6.1-sol', ... }; blank = use default
  */
 function resolveModel(id, overrides = {}) {
   if (!isKnownProvider(id)) return null;

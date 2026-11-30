@@ -154,7 +154,7 @@ final class LLMRunnerTests: XCTestCase {
         XCTAssertEqual(out, "## Notes\nbody")
         let inv = try XCTUnwrap(fake.invocations.first)
         let isolated = join(home, ".cache", "cxnotes-codex")
-        XCTAssertEqual(inv.arguments, ["exec", "-m", "gpt-5.5", "-c", "model_reasoning_effort=\"high\"", "--full-auto",
+        XCTAssertEqual(inv.arguments, ["exec", "-m", "gpt-6.1-sol", "-c", "model_reasoning_effort=\"high\"", "--sandbox", "read-only",
                                        "--skip-git-repo-check", "--ephemeral"])
         XCTAssertEqual(inv.environment, ["PATH": "/opt/homebrew/bin:/usr/bin", "HOME": isolated, "OPENAI_API_KEY": "k"])
         XCTAssertEqual(inv.currentDirectory, isolated)

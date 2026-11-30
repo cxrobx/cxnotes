@@ -35,7 +35,10 @@ const LLM_TIMEOUT = 300000; // 5 minutes (large transcripts need more time)
  * codex-cli 0.140.0 rejects with a 400 ("requires a newer version of Codex")
  * — every summary would then quietly land on the next provider. Check with
  * `echo hi | codex exec -m <model> --skip-git-repo-check --ephemeral`
- * before bumping.
+ * before bumping. The account matters too: on 2026-11-30 a ChatGPT-account
+ * login refused `gpt-5.5` (exit 1, "not supported when using Codex with a
+ * ChatGPT account"), so the default moved to `gpt-6.1-sol`, checked against
+ * codex-cli 0.167.1 and 0.172.0.
  */
 const CODEX_REASONING_EFFORT = 'high';
 
@@ -315,7 +318,9 @@ const PROVIDER_SPECS = {
         'exec',
         '-m', model,
         '-c', `model_reasoning_effort="${CODEX_REASONING_EFFORT}"`,
-        '--full-auto',
+        // Read-only sandbox: summarising needs no tools. `--full-auto` was
+        // removed from Codex CLI (exit 2 from 0.167+).
+        '--sandbox', 'read-only',
         '--skip-git-repo-check',
         '--ephemeral',
       ],

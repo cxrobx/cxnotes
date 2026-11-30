@@ -21,7 +21,7 @@ public struct LLMProvider: Equatable, Sendable {
 public enum LLMProviders {
     public static let all: [String: LLMProvider] = [
         "codex": LLMProvider(id: "codex", label: "Codex", bin: "codex", kind: "subscription",
-                             defaultModel: "gpt-5.5", install: "npm install -g @openai/codex"),
+                             defaultModel: "gpt-6.1-sol", install: "npm install -g @openai/codex"),
         "claude": LLMProvider(id: "claude", label: "Claude", bin: "claude", kind: "subscription",
                               defaultModel: "claude-opus-5", install: "npm install -g @anthropic-ai/claude-code"),
         "ollama": LLMProvider(id: "ollama", label: "Ollama", bin: "ollama", kind: "local",

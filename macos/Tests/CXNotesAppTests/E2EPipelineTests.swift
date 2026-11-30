@@ -57,6 +57,9 @@ final class E2EPipelineTests: XCTestCase {
             "outputDirectory": .string(out),
             "vaultDirectory": .string(vault),
             "llmProvider": .string(ProcessInfo.processInfo.environment["CXNOTES_E2E_PROVIDER"] ?? "auto"),
+            // Strict when a provider is named, so a fallback cannot hide that
+            // provider failing (how the Codex `--full-auto` break went unseen).
+            "llmProviderStrict": .bool(ProcessInfo.processInfo.environment["CXNOTES_E2E_PROVIDER"] != nil),
             "vaultFilingRules": [["id": "brightlake", "destination": "Projects/Clients/Brightlake/Meetings",
                                   "keywords": ["brightlake"], "people": ["jordan vale"]]],
             "useSharedTranscript": false,

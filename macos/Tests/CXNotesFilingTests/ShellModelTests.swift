@@ -61,9 +61,9 @@ final class SettingsSchemaTests: XCTestCase {
     }
 
     func testModelOverrides() {
-        XCTAssertEqual(coerce(["llmModels": ["codex": "gpt-5.5", "claude": "   ", "ollama": ""]]).accepted["llmModels"], ["codex": "gpt-5.5"])
-        XCTAssertEqual(coerce(["llmModels": ["codex": "gpt-5.5", "notAProvider": "x"]]).accepted["llmModels"], ["codex": "gpt-5.5"])
-        XCTAssertEqual(coerce(["llmModels": "gpt-5.5"]).rejected, ["llmModels"])
+        XCTAssertEqual(coerce(["llmModels": ["codex": "gpt-6.1-sol", "claude": "   ", "ollama": ""]]).accepted["llmModels"], ["codex": "gpt-6.1-sol"])
+        XCTAssertEqual(coerce(["llmModels": ["codex": "gpt-6.1-sol", "notAProvider": "x"]]).accepted["llmModels"], ["codex": "gpt-6.1-sol"])
+        XCTAssertEqual(coerce(["llmModels": "gpt-6.1-sol"]).rejected, ["llmModels"])
         XCTAssertEqual(coerce(["llmModels": .some(.null)]).rejected, ["llmModels"])
     }
 
