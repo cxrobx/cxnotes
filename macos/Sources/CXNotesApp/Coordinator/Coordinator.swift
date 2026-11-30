@@ -75,7 +75,15 @@ public final class Coordinator {
     var systemSignalDead = false
     var deadSignalVerdicts = 0
     var captureVerification: CaptureVerdict?
-    var probeInFlight = false
+    /// The recording whose capture probe is out, if any. Scoped to one
+    /// recording: a previous meeting's probe still answering must never make
+    /// the next meeting's one-shot startup probe return early and leave the
+    /// panel on "probing" (third review, item 6).
+    var probeInFlightGeneration: Int?
+    var probeInFlight: Bool { probeInFlightGeneration != nil }
+    /// Stops that arrived while a start was in flight, waiting for it to
+    /// finish so they can stop what it started (third review, item 5).
+    var startCompletionWaiters: [CheckedContinuation<Void, Never>] = []
     var levelMonitor: LevelMonitor?
     var signalWatcher: SignalWatcher?
     var silenceWatcher: SilenceWatcher?

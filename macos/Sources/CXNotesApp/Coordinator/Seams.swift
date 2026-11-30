@@ -199,6 +199,9 @@ public struct WhisperStatus: Equatable, Sendable {
 public struct HostProbes {
     public var resolveBinary: (String) -> String?
     public var findUv: () -> String?
+    /// What the transcriber would run Parakeet with (`parakeetCommand()`): a
+    /// standalone `parakeet-mlx`, else `uvx`. Nil when neither is installed.
+    public var findParakeetRunner: () -> String?
     public var verifyWhisper: () -> WhisperStatus
     public var providerAvailability: () -> [String: Bool]
     public var checkSck: () async -> SckStatus
@@ -214,8 +217,10 @@ public struct HostProbes {
                 verifyWhisper: @escaping () -> WhisperStatus, providerAvailability: @escaping () -> [String: Bool],
                 checkSck: @escaping () async -> SckStatus, verifyInputDevice: @escaping (String) -> Bool,
                 findDefaultMicrophone: @escaping () -> String?, listInputDevices: @escaping () -> [AudioInputDevice],
-                pmsetAssertions: @escaping () -> String?, companionProvider: @escaping () -> String?) {
+                pmsetAssertions: @escaping () -> String?, companionProvider: @escaping () -> String?,
+                findParakeetRunner: (() -> String?)? = nil) {
         self.resolveBinary = resolveBinary; self.findUv = findUv; self.verifyWhisper = verifyWhisper
+        self.findParakeetRunner = findParakeetRunner ?? findUv
         self.providerAvailability = providerAvailability; self.checkSck = checkSck
         self.verifyInputDevice = verifyInputDevice; self.findDefaultMicrophone = findDefaultMicrophone
         self.listInputDevices = listInputDevices; self.pmsetAssertions = pmsetAssertions

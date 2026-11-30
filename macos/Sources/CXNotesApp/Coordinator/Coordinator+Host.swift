@@ -27,11 +27,14 @@ extension Coordinator {
         }
 
         // Parakeet is the DEFAULT transcriber; counting whisper alone made
-        // every Parakeet-only machine look broken (gotcha #18).
-        out("\nChecking Parakeet (uv)...")
-        let uv = host.findUv()
-        status.parakeet = uv != nil
-        out(uv.map { "uvx found at: \($0)" } ?? "uvx not found — Parakeet unavailable, whisper.cpp would be the only transcriber")
+        // every Parakeet-only machine look broken (gotcha #18). Resolved the
+        // way the transcriber runs it — a standalone `parakeet-mlx`, else
+        // `uvx` — so the check and the run cannot disagree (third review, 14).
+        out("\nChecking Parakeet...")
+        let parakeet = host.findParakeetRunner()
+        status.parakeet = parakeet != nil
+        out(parakeet.map { "Parakeet runner found at: \($0)" }
+            ?? "neither parakeet-mlx nor uvx found — Parakeet unavailable, whisper.cpp would be the only transcriber")
 
         out("\nChecking whisper.cpp...")
         let whisper = host.verifyWhisper()
@@ -162,7 +165,10 @@ extension Coordinator {
         }
 
         await refreshRecorderInputs()
-        initRecorder()
+        // A recording may have started while the probe above ran (the tray is
+        // live from the first instant); rebuilding now would replace its
+        // recorder and Stop would lose it (third review, item 1).
+        initRecorderIfIdle("launch")
         let deps = await checkDependencies()
         updateTrayMenu()
         runCleanup()

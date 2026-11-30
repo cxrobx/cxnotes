@@ -268,18 +268,20 @@ public final class AppBackend: @preconcurrency SettingsBackend {
             else { check("Microphone", false, "No microphone detected. Check System Preferences > Sound.") }
         }
 
-        // Parakeet is the default backend; either passing means transcription works.
-        let uv = c.host.findUv()
+        // Parakeet is the default backend; either passing means transcription
+        // works. Resolved as the transcriber runs it: a standalone
+        // parakeet-mlx counts as well as uv (third review, item 14).
+        let parakeet = c.host.findParakeetRunner()
         let whisper = c.host.verifyWhisper()
         let message: String
-        if uv != nil {
-            message = whisper.installed ? "Parakeet ready (whisper.cpp fallback also available)" : "Parakeet ready (via uv)"
+        if let parakeet {
+            message = whisper.installed ? "Parakeet ready (whisper.cpp fallback also available)" : "Parakeet ready (\(parakeet.lastPathComponent))"
         } else if whisper.installed {
-            message = "whisper.cpp binary and model found (uv missing, so no Parakeet)"
+            message = "whisper.cpp binary and model found (no parakeet-mlx or uv, so no Parakeet)"
         } else {
             message = whisper.error ?? "No transcriber found. Install uv (brew install uv) or whisper.cpp"
         }
-        check("Transcription", uv != nil || whisper.installed, message)
+        check("Transcription", parakeet != nil || whisper.installed, message)
 
         let s = Dependencies.resolveSummariser(c.host.providerAvailability())
         check("AI Summarisation", s.ok, s.ok ? "\(s.label ?? "") available for note generation"
@@ -334,6 +336,8 @@ public final class AppBackend: @preconcurrency SettingsBackend {
     public func updateSettings(_ patch: JSONValue) async -> JSONValue {
         let result = SettingsSchema.coerceSettings(patch, providerIds: LLMProviders.ids)
         let accepted = result.accepted
+        // The OS login item as it was, to put back if the save fails below.
+        let loginItemBefore = c.startupLaunch.getSettings().launchAtStartup
         do {
             // Verify registration before saving any of the patch, so an OS
             // failure cannot leave a stored switch claiming startup is enabled.
@@ -346,6 +350,9 @@ public final class AppBackend: @preconcurrency SettingsBackend {
         // is reported as one (main.js: store.set threw → ipcFail), and none of
         // its side effects are applied.
         if !accepted.isEmpty && !c.store.set(accepted) {
+            // The save failed, so the OS must not keep a change the settings
+            // never recorded (third review, item 13).
+            if accepted["launchAtStartup"] != nil { restoreLoginItem(loginItemBefore) }
             let message = "Could not save settings to \(c.store.path)"
             c.error("IPC settings:update failed: \(message)")
             return Self.fail(message)
@@ -356,10 +363,21 @@ public final class AppBackend: @preconcurrency SettingsBackend {
         return .object((c.startupLaunch.getSettings().json.objectValue ?? [:]).merging(["success": true]) { $1 })
     }
 
+    /// Put the OS login item back after a save that did not reach the disk.
+    /// Best effort: a failure here is logged, and the reported error is the
+    /// save's.
+    func restoreLoginItem(_ enabled: Bool) {
+        guard c.startupLaunch.getSettings().launchAtStartup != enabled else { return }
+        do { try c.startupLaunch.setEnabled(enabled) }
+        catch { c.error("Could not restore launch on startup after a failed save: \(error.localizedDescription)") }
+    }
+
     public func resetSettings() async -> JSONValue {
         do {
+            let loginItemBefore = c.startupLaunch.getSettings().launchAtStartup
             if c.startupLaunch.available { try c.startupLaunch.setEnabled(SettingsStore.launchAtStartupDefault) }
             guard c.store.clear() else {
+                if c.startupLaunch.available { restoreLoginItem(loginItemBefore) }
                 let message = "Could not reset settings in \(c.store.path)"
                 c.error("IPC settings:reset failed: \(message)")
                 return Self.fail(message)
@@ -509,11 +527,16 @@ extension Coordinator {
                 closeSilencePrompt(cancelTimer: true)
                 silenceWatcher = nil
             }
+        } else if accepted["silenceAutoStopEnabled"]?.boolValue == true, levelMonitor != nil, isRecordingActive(),
+                  let isDual = liveRecorder?.isDual {
+            // Enabled mid-recording (a save, or a reset restoring the default):
+            // arm it now, as the start would have. Without this the switch read
+            // on while nothing watched the meeting (third review, item 13).
+            armSilenceWatcher(isDual: isDual, minutes: SettingsSchema.clampSilenceMinutes(store.get("silenceAutoStopMinutes")))
         }
 
         // Reinitialising mid-recording would orphan the live captures, so it is
         // deferred to the next start (invariant #11).
-        if !isRecorderBusy() { initRecorder() }
-        else { log("settings:update — skipping initRecorder() while a recording is active, starting or stopping") }
+        initRecorderIfIdle("settings:update")
     }
 }

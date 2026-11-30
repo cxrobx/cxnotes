@@ -86,6 +86,20 @@ extension Coordinator {
         return resolved.sourceBundle
     }
 
+    /// `initRecorder()` unless a recording is live, starting or still stopping
+    /// (invariant #11). Every caller OUTSIDE the start path goes through here,
+    /// checked after its own awaits: the state it saw before awaiting is not
+    /// the state it acts in (third review, item 1).
+    @discardableResult
+    func initRecorderIfIdle(_ caller: String) -> Bool {
+        guard !isRecorderBusy() else {
+            log("\(caller) — skipping initRecorder() while a recording is active, starting or stopping")
+            return false
+        }
+        initRecorder()
+        return true
+    }
+
     /// Build the recorders for the current settings. Never called while a
     /// recording is live (invariant #11) — the callers check.
     public func initRecorder() {
@@ -253,10 +267,10 @@ extension Coordinator {
         store.set("meetingContext", context.flatJSON)
         // Claimed before the first await, so concurrent starts are impossible.
         startInProgress = true
+        defer { endStartInProgress() }
         // Fresh device answers for this recording, resolved off-main.
         await refreshRecorderInputs()
         // Reinitialise so the recorder picks up the new context.
-        defer { startInProgress = false }
         recordingGeneration += 1
         let generation = recordingGeneration
         initRecorder()
@@ -277,19 +291,25 @@ extension Coordinator {
                 // asked (the capture exits 4 when its stream dies). When it
                 // does, it writes a NEW file, so the level monitor has to follow
                 // or the track reads as stalled for the rest of the meeting.
+                // Scoped to THIS recording: a callback queued just before a
+                // stop must not retarget the next meeting's monitor (third
+                // review, item 7).
                 dual.onSystemPartChange = { [weak self] file in
-                    Task { @MainActor in self?.retargetSystemTrack(file) }
+                    Task { @MainActor in
+                        guard let self, generation == self.recordingGeneration else { return }
+                        self.retargetSystemTrack(file)
+                    }
                 }
                 dual.onAudioSystemHang = { [weak self] hang in
                     Task { @MainActor in await self?.handleAudioSystemHang(hang, generation: generation) }
                 }
                 let result = try await dual.start(warning: { cxlog.warn($0) })
-                startInProgress = false
+                endStartInProgress()
                 log("Dual recording started in: \(result.sessionDir ?? "")")
                 writeMeetingSkeleton(result.sessionDir, context)
             } else if let single = recorder {
                 let result = try await single.start(warning: { cxlog.warn($0) })
-                startInProgress = false
+                endStartInProgress()
                 currentRecordingPath = result.filepath
                 log("Recording started: \(result.filepath ?? "")")
                 log("System-only recording — skipping meeting skeleton (no session directory)")
@@ -316,7 +336,7 @@ extension Coordinator {
                                       "startTime": .number(scheduler.nowMs())])
             if let c = companion { emit("companion-mode-status", ["active": true, "provider": .string(c)]) }
         } catch {
-            startInProgress = false // so the resumes below see nothing recording
+            endStartInProgress() // so the resumes below see nothing recording
             self.error("Recording did not start: \(error.localizedDescription)")
             startMeetingDetectorIfEnabled()
             startCalendarSuggesterIfEnabled()
@@ -331,6 +351,16 @@ extension Coordinator {
                 else if choice == 1 { _ = ui.openURL("https://formulae.brew.sh/formula/sox") }
             }
         }
+    }
+
+    /// The start is over (live or failed): release any Stop that arrived
+    /// during it. Resumed waiters run after the start's synchronous tail, so
+    /// they see the finished recording, never a half-started one.
+    func endStartInProgress() {
+        startInProgress = false
+        let waiters = startCompletionWaiters
+        startCompletionWaiters = []
+        waiters.forEach { $0.resume() }
     }
 
     /// The 1 s tick that keeps the tray's timer moving (the JS setInterval).
@@ -356,6 +386,14 @@ extension Coordinator {
     /// grace timer fires" harmless: the second caller no-ops.
     @discardableResult
     public func stopRecording(_ reason: String = "unspecified") async -> StopOutcome {
+        // A Stop while a start is in flight is honoured, never dropped: wait
+        // for the start to finish, then stop what it started. Returning
+        // `skipped` here let the start go live with nobody stopping it (third
+        // review, item 5).
+        if startInProgress && !stopInProgress {
+            log("[Recording] stop requested: reason=\(reason) — a start is in flight; stopping once it has finished")
+            await withCheckedContinuation { startCompletionWaiters.append($0) }
+        }
         log("[Recording] stop requested: reason=\(reason)\(stopInProgress ? " (already stopping — ignored)" : "")\(!stopInProgress && !isRecordingActive() ? " (nothing recording — ignored)" : "")")
         if stopInProgress { return .skippedResult }
         guard isRecordingActive() else {

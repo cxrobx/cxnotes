@@ -232,6 +232,13 @@ final class Harness {
     var providers: [String: Bool] = ["codex": false, "claude": false, "ollama": false]
     var processedSessions = 0
     var isPackagedInstall = true
+    /// Holds the NEXT default-microphone probe open (one shot) until released.
+    let micProbeHold = ProbeHold()
+    /// Where the host finds `uvx` (nil = not installed).
+    let uvPath = LockedValue<String?>("/opt/homebrew/bin/uvx")
+    /// The transcriber's resolved Parakeet runner — a standalone
+    /// `parakeet-mlx`, else `uvx` (nil = neither).
+    let parakeetRunnerPath = LockedValue<String?>("/opt/homebrew/bin/uvx")
     lazy var coordinator: Coordinator = Coordinator(environment: makeEnvironment())
 
     init() {
@@ -271,15 +278,20 @@ final class Harness {
             slideOcr: { _ in ([], nil) })
         let host = HostProbes(
             resolveBinary: { $0 == "sox" ? "/opt/homebrew/bin/sox" : nil },
-            findUv: { "/opt/homebrew/bin/uvx" },
+            findUv: { [uvPath] in uvPath.value },
             verifyWhisper: { WhisperStatus(installed: false, error: "not installed") },
             providerAvailability: { [unowned self] in MainActor.assumeIsolated { self.providers } },
             checkSck: { SckStatus(available: true, permitted: true, reason: nil) },
             verifyInputDevice: { [probeThreads] _ in probeThreads.append(Thread.isMainThread); return true },
-            findDefaultMicrophone: { [probeThreads] in probeThreads.append(Thread.isMainThread); return "Built-in Microphone" },
+            findDefaultMicrophone: { [probeThreads, micProbeHold] in
+                probeThreads.append(Thread.isMainThread)
+                micProbeHold.passThrough()
+                return "Built-in Microphone"
+            },
             listInputDevices: { [probeThreads] in probeThreads.append(Thread.isMainThread); return [] },
             pmsetAssertions: { [probeThreads] in probeThreads.append(Thread.isMainThread); return nil },
-            companionProvider: { nil })
+            companionProvider: { nil },
+            findParakeetRunner: { [parakeetRunnerPath] in parakeetRunnerPath.value })
         return AppEnvironment(
             store: store, ui: ui, scheduler: scheduler, services: services, host: host, paths: AppPaths(home: root),
             isPackaged: true, resourcesPath: join(root, "Resources"), repoDir: nil, version: "test",
@@ -372,6 +384,37 @@ func until(_ condition: @MainActor () -> Bool) async {
     for _ in 0..<1000 where !condition() { try? await Task.sleep(nanoseconds: 2_000_000) }
 }
 
+
+/// A one-shot hold for a blocking (synchronous, off-main) host probe: once
+/// armed, the next caller blocks until `release()`; later callers pass.
+final class ProbeHold: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = false
+    private var _arrived = false
+    private let semaphore = DispatchSemaphore(value: 0)
+    var arrived: Bool { lock.withLock { _arrived } }
+    func arm() { lock.withLock { armed = true } }
+    func passThrough() {
+        let hold: Bool = lock.withLock {
+            guard armed else { return false }
+            armed = false
+            _arrived = true
+            return true
+        }
+        if hold { _ = semaphore.wait(timeout: .now() + 5) }
+    }
+    func release() { semaphore.signal() }
+}
+
+final class LockedValue<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: T
+    init(_ value: T) { _value = value }
+    var value: T {
+        get { lock.withLock { _value } }
+        set { lock.withLock { _value = newValue } }
+    }
+}
 
 final class ThreadLog: @unchecked Sendable {
     private let lock = NSLock()

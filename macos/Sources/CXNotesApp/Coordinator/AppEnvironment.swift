@@ -128,7 +128,8 @@ extension AppEnvironment {
                 else { return nil }
                 return r.stdout
             },
-            companionProvider: { CompanionTranscript().checkForProvider()?.app })
+            companionProvider: { CompanionTranscript().checkForProvider()?.app },
+            findParakeetRunner: { transcriber.parakeetCommand()?.cmd })
 
         let resources = Bundle.main.resourcePath ?? bundlePath
         var env = AppEnvironment(

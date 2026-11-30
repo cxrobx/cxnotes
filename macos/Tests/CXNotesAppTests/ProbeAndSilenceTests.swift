@@ -108,8 +108,10 @@ final class ProbeAndSilenceTests: XCTestCase {
 
     func testProbesAreSerialised() async throws {
         try await startStreaming()
-        h.coordinator.probeInFlight = true
-        let r = await h.coordinator.probeSystemCapture()
+        // A probe already out for THIS recording blocks a second one.
+        h.coordinator.probeInFlightGeneration = h.coordinator.recordingGeneration
+        let target = try XCTUnwrap(h.coordinator.currentProbeTarget())
+        let r = await h.coordinator.probeSystemCapture(target)
         XCTAssertNil(r)
         XCTAssertEqual(h.verifyCalls, 0)
     }

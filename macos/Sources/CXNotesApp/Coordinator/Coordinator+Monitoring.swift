@@ -143,16 +143,35 @@ extension Coordinator {
         }
     }
 
+    /// What a probe is ABOUT: one recording, and the one part file that
+    /// recording's system capture was writing when the probe began. A verdict
+    /// acts only while both are still current — not on the next meeting, and
+    /// not on the replacement part a restart moved the track onto
+    /// (invariant #22; third review, items 6 and 7).
+    struct ProbeTarget: Equatable {
+        let generation: Int
+        let file: String
+    }
+
+    func currentProbeTarget() -> ProbeTarget? {
+        activeSystemCaptureFile().map { ProbeTarget(generation: recordingGeneration, file: $0) }
+    }
+
+    func isCurrent(_ target: ProbeTarget) -> Bool { currentProbeTarget() == target }
+
     /// Play the signature into the live capture and return the verdict.
-    /// Serialised: a probe makes an audible sound in somebody's meeting, and
-    /// two overlapping ones could mask each other into a false "dead".
-    func probeSystemCapture(amplitude: Double = CaptureProbe.probeAmplitude) async -> CaptureVerdict? {
-        guard let file = activeSystemCaptureFile(), !probeInFlight, isRecordingActive() else { return nil }
-        probeInFlight = true
-        defer { probeInFlight = false }
+    /// Serialised per recording: a probe makes an audible sound in somebody's
+    /// meeting, and two overlapping ones could mask each other into a false
+    /// "dead". The previous meeting's probe does not count — its verdict is
+    /// discarded anyway, and letting it block left the next meeting's
+    /// one-shot startup probe unrun.
+    func probeSystemCapture(_ target: ProbeTarget, amplitude: Double = CaptureProbe.probeAmplitude) async -> CaptureVerdict? {
+        guard isCurrent(target), probeInFlightGeneration != target.generation else { return nil }
+        probeInFlightGeneration = target.generation
+        defer { if probeInFlightGeneration == target.generation { probeInFlightGeneration = nil } }
         // A probe that cannot run never takes a recording with it: nil means no
         // verdict, which leaves the passive watcher exactly as it was.
-        return await env.verifyCapture(file, amplitude)
+        return await env.verifyCapture(target.file, amplitude)
     }
 
     /// Verify the capture immediately after a recording starts — in BOTH
@@ -161,14 +180,14 @@ extension Coordinator {
     /// for it. A probe needs no corroboration (we make the sound), which closes
     /// single-track's coverage gap for the one question that matters most.
     public func verifyCaptureAtStart() async {
-        guard let file = activeSystemCaptureFile() else { return }
-        // Every await below can outlive this recording; act only on our own.
-        let generation = recordingGeneration
-        func stillOurs() -> Bool { generation == recordingGeneration && isRecordingActive() }
+        guard let target = currentProbeTarget() else { return }
+        // Every await below can outlive this recording, or this part file;
+        // act only on our own.
+        func stillOurs() -> Bool { isCurrent(target) }
         captureVerification = CaptureVerdict(verdict: "probing")
         pushPanelState()
 
-        let streaming = await waitForCaptureStream(file)
+        let streaming = await waitForCaptureStream(target.file)
         guard stillOurs() else { return }
         if !streaming {
             // No frames at all is `watchSckStartup`'s failure, with its own
@@ -178,14 +197,22 @@ extension Coordinator {
             return
         }
 
-        guard var result = await probeSystemCapture(), stillOurs() else { return }
+        let first = await probeSystemCapture(target)
+        guard stillOurs() else { return }
+        guard var result = first else {
+            // No verdict (the probe could not run). Never leave the panel on
+            // "probing" for the rest of the meeting.
+            captureVerification = CaptureVerdict(verdict: "inconclusive", confidence: "probe-unavailable")
+            pushPanelState()
+            return
+        }
 
         // One confirming probe before we are willing to say "dead": a wrong,
         // alarming dialog in the first seconds of a real meeting teaches the
         // user to distrust every later warning, including the true ones.
         if result.verdict == "dead" {
             warn("First probe found nothing — confirming before raising the alarm.")
-            let confirmation = await probeSystemCapture()
+            let confirmation = await probeSystemCapture(target)
             guard stillOurs() else { return }
             if let c = confirmation, c.verdict != "dead" {
                 log("Confirming probe disagreed (\(c.verdict)) — treating the capture as healthy.")
@@ -257,11 +284,13 @@ extension Coordinator {
     ///     second. Losing the probe must never leave us worse off.
     public func confirmDeadSystemSignal() async {
         // The probe takes seconds; the recording it is about may have stopped
-        // and another started by the time it answers. Act only on our own.
-        let generation = recordingGeneration
-        let result = await probeSystemCapture(amplitude: CaptureProbe.probeAmplitudeLive)
-        guard generation == recordingGeneration, isRecordingActive() else {
-            warn("Discarding a capture probe verdict — the recording it was about has ended.")
+        // and another started, or a restart may have moved the track onto a
+        // new part, by the time it answers. Act only on the part we probed.
+        guard let target = currentProbeTarget() else { return }
+        let generation = target.generation
+        let result = await probeSystemCapture(target, amplitude: CaptureProbe.probeAmplitudeLive)
+        guard isCurrent(target) else {
+            warn("Discarding a capture probe verdict — the recording or part file it was about has been replaced.")
             return
         }
         captureVerification = result ?? captureVerification
