@@ -108,29 +108,9 @@ public final class InProcessCaptureHelpers: CaptureHelpers, @unchecked Sendable 
     }
 }
 
-/// Kit's `HelperRunResult` has only its implicit (internal) memberwise
-/// initialiser, so another module cannot build one. Until Kit gains a public
-/// `init` (suggested), build a field-for-field twin and reinterpret it. The
-/// layouts are identical by construction (same stored properties, same order,
-/// same types); the size/alignment check makes any future drift fail tests
-/// loudly instead of corrupting memory.
-struct HelperRunResultLayout {
-    let exitCode: Int32
-    let stdout: String
-    let stderr: String
-    let timedOut: Bool
-}
-
 func makeHelperRunResult(exitCode: Int32, stdout: String, stderr: String, timedOut: Bool) -> HelperRunResult {
-    let twin = HelperRunResultLayout(exitCode: exitCode, stdout: stdout, stderr: stderr, timedOut: timedOut)
-    precondition(helperRunResultLayoutMatches, "HelperRunResult layout changed; give it a public init in CXNotesKit")
-    return unsafeBitCast(twin, to: HelperRunResult.self)
+    HelperRunResult(exitCode: exitCode, stdout: stdout, stderr: stderr, timedOut: timedOut)
 }
-
-let helperRunResultLayoutMatches =
-    MemoryLayout<HelperRunResultLayout>.size == MemoryLayout<HelperRunResult>.size
-    && MemoryLayout<HelperRunResultLayout>.alignment == MemoryLayout<HelperRunResult>.alignment
-    && MemoryLayout<HelperRunResultLayout>.stride == MemoryLayout<HelperRunResult>.stride
 
 /// Collects lines back into text with their newlines, as a pipe would have.
 final class OutputCollector: @unchecked Sendable {

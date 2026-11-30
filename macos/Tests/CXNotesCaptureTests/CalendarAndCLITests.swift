@@ -134,8 +134,7 @@ final class CalendarTests: XCTestCase {
         XCTAssertEqual(r.exitCode, SIGTERM)
     }
 
-    func testRunResultLayoutTwinMatches() {
-        XCTAssertTrue(helperRunResultLayoutMatches)
+    func testRunResultBuildsThroughKit() {
         let r = makeHelperRunResult(exitCode: 3, stdout: "o", stderr: "e", timedOut: true)
         XCTAssertEqual(r.exitCode, 3)
         XCTAssertEqual(r.stdout, "o")
