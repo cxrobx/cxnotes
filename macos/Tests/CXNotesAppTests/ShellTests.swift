@@ -193,6 +193,17 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(h.store.get("retentionDays").intValue, 7)
     }
 
+    func testASaveThatDoesNotReachTheDiskIsReportedAsAFailure() async {
+        let backend = AppBackend(coordinator: h.coordinator)
+        chmod(h.root, 0o500) // config.json's folder refuses the atomic write
+        defer { chmod(h.root, 0o755) }
+        let r = await backend.updateSettings(["retentionDays": 30])
+        XCTAssertEqual(r["success"].boolValue, false, "settings:update must not claim a save that failed")
+        XCTAssertNotNil(r["error"].stringValue)
+        let reset = await backend.resetSettings()
+        XCTAssertEqual(reset["success"].boolValue, false)
+    }
+
     func testRejectedValuesLeaveTheStoredOneAlone() async {
         let backend = AppBackend(coordinator: h.coordinator)
         _ = await backend.updateSettings(["calendarSource": "gmail", "slideCaptureEnabled": "yes", "retentionDays": 14])
