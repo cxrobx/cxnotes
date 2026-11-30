@@ -50,6 +50,13 @@ public final class MeetingDetector: @unchecked Sendable {
 
     private let lock = NSLock()
     private var _running = false
+    /// Bumped by start() and stop(); a poll that awaited re-checks it, so a
+    /// detection in flight when the detector is paused (a recording started)
+    /// cannot raise a banner afterwards.
+    private var generation = 0
+    /// One poll at a time: a slow `pmset` must not let a second poll see the
+    /// same app as new and fire a duplicate banner.
+    private var polling = false
     private var timer: Cancellable?
     private var callback: (@Sendable (MeetingDetection) -> Void)?
     private struct ActiveApp { var firstDetectedAt: Double; var consecutiveMisses: Int; var fingerprint: String; var appFingerprint: String; var displayName: String }
@@ -105,18 +112,24 @@ public final class MeetingDetector: @unchecked Sendable {
         lock.lock()
         if _running { lock.unlock(); return Task {} }
         _running = true
+        generation += 1
+        let gen = generation
+        timer?.cancel()
         timer = scheduler.scheduleRepeating(every: Self.pollInterval) { [weak self] in
             guard let self else { return }
-            Task { await self.poll() }
+            Task { await self.poll(gen) }
         }
         lock.unlock()
         // Fire once immediately so the first meeting isn't delayed by the interval.
-        return Task { await self.poll() }
+        return Task { await self.poll(gen) }
     }
+
+    func isCurrent(_ gen: Int) -> Bool { lock.locked { _running && generation == gen } }
 
     public func stop() {
         lock.lock()
         _running = false
+        generation += 1
         timer?.cancel(); timer = nil
         // A resume must not replay stale detections.
         activeApps.removeAll(); activeOrder.removeAll()
@@ -132,8 +145,17 @@ public final class MeetingDetector: @unchecked Sendable {
         return await raceWithTimeout(seconds: Self.enricherTimeout) { await enricher() } ?? nil
     }
 
-    func poll() async {
-        guard running else { return }
+    /// A poll for the current run (tests).
+    func poll() async { await poll(lock.locked { generation }) }
+
+    func poll(_ gen: Int) async {
+        let claimed: Bool = lock.locked {
+            guard _running, generation == gen, !polling else { return false }
+            polling = true
+            return true
+        }
+        guard claimed else { return }
+        defer { lock.locked { polling = false } }
 
         // One pmset call per poll, shared across every detector.
         let assertions = await runPmset()
@@ -148,6 +170,7 @@ public final class MeetingDetector: @unchecked Sendable {
         if meet { current.append(("meet", "Google Meet")) }
 
         for (app, displayName) in current {
+            guard isCurrent(gen) else { return }
             let known: Bool = lock.locked {
                 guard activeApps[app] != nil else { return false }
                 activeApps[app]!.consecutiveMisses = 0
@@ -162,21 +185,25 @@ public final class MeetingDetector: @unchecked Sendable {
             let calendarEvent = await tryEnrich()
             let fingerprint = calendarEvent?.occurrenceFingerprint ?? appFingerprint
 
-            let cb = lock.locked { () -> (@Sendable (MeetingDetection) -> Void)? in
+            let claim = lock.locked { () -> (live: Bool, cb: (@Sendable (MeetingDetection) -> Void)?) in
+                // Stopped while the enricher ran: record nothing, fire nothing.
+                guard _running, generation == gen else { return (false, nil) }
                 activeApps[app] = ActiveApp(firstDetectedAt: firstDetectedAt, consecutiveMisses: 0, fingerprint: fingerprint,
                                             appFingerprint: appFingerprint, displayName: displayName)
                 activeOrder.append(app)
-                return callback
+                return (true, callback)
             }
 
+            guard claim.live else { return }
             if registry?.isDismissed(fingerprint) == true { continue }
-            cb?(MeetingDetection(app: app, displayName: displayName, fingerprint: fingerprint,
+            claim.cb?(MeetingDetection(app: app, displayName: displayName, fingerprint: fingerprint,
                                  appFingerprint: appFingerprint, calendarEvent: calendarEvent))
         }
 
         // Hysteresis: only drop after missThreshold consecutive misses.
         let seen = Set(current.map(\.app))
         lock.locked {
+            guard _running, generation == gen else { return }
             for app in activeOrder where !seen.contains(app) {
                 guard activeApps[app] != nil else { continue }
                 activeApps[app]!.consecutiveMisses += 1

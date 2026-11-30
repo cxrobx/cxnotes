@@ -48,6 +48,11 @@ public final class CalendarSuggester: @unchecked Sendable {
     private var onSuggestionCb: (@Sendable (CalendarSuggestion) -> Void)?
     private var onUpcomingCb: (@Sendable ([CalendarEvent]) -> Void)?
     private var _running = false
+    /// Bumped by every start() and stop(). Work that awaited (the permission
+    /// gate, a poll's source queries) re-checks it afterwards, so a stop — or a
+    /// stop followed by a fresh start — while it was suspended cannot leak a
+    /// second timer or repopulate state after stop() cleared it.
+    private var generation = 0
     private var timer: Cancellable?
     private var cachedUpcoming: [CalendarEvent] = []
     private var firedFingerprints = Set<String>()
@@ -82,31 +87,44 @@ public final class CalendarSuggester: @unchecked Sendable {
         lock.lock()
         if _running { lock.unlock(); return Task {} }
         _running = true
+        generation += 1
+        let gen = generation
         lock.unlock()
-        return Task { await self.startAsync() }
+        return Task { await self.startAsync(gen) }
     }
 
-    func startAsync() async {
+    func isCurrent(_ gen: Int) -> Bool { lock.locked { _running && generation == gen } }
+
+    func startAsync(_ gen: Int) async {
         // On EventKit this fires the TCC prompt the first time.
         let state = await source.ensurePermission()
         let proceed: Bool = lock.locked {
+            // stop() (and perhaps a fresh start()) happened while we awaited.
+            guard _running, generation == gen else { return false }
             permissionState = state
             if state != .granted { _running = false; return false }
-            return _running // false: stop() was called while we awaited permission
+            return true
         }
         if !proceed { return }
         let t = scheduler.scheduleRepeating(every: Self.pollInterval) { [weak self] in
             guard let self else { return }
-            Task { await self.poll() }
+            Task { await self.poll(gen) }
         }
-        lock.locked { if _running { timer = t } else { t.cancel() } }
+        let kept: Bool = lock.locked {
+            guard _running, generation == gen else { return false }
+            timer?.cancel()
+            timer = t
+            return true
+        }
+        if !kept { t.cancel(); return }
         // Fire once immediately so the first suggestion isn't delayed by 60 s.
-        await poll()
+        await poll(gen)
     }
 
     public func stop() {
         lock.lock()
         _running = false
+        generation += 1
         timer?.cancel(); timer = nil
         firedFingerprints.removeAll()
         cachedCurrent = (nil, nil)
@@ -164,8 +182,11 @@ public final class CalendarSuggester: @unchecked Sendable {
         MeetingFilter.passes(event, denylist: store.get("calendarDenylist").stringArray)
     }
 
-    func poll() async {
-        guard running else { return }
+    /// A poll for the current run (tests and the immediate first poll).
+    func poll() async { await poll(lock.locked { generation }) }
+
+    func poll(_ gen: Int) async {
+        guard isCurrent(gen) else { return }
 
         // Pull the wider of "a little more than the lead time" and the 12 h menu
         // horizon: one poll feeds banner and menu. The fire loop re-gates on the
@@ -179,6 +200,9 @@ public final class CalendarSuggester: @unchecked Sendable {
         async let upcomingTask = source.getUpcomingEvents(windowMinutes: windowMinutes)
         async let currentTask = source.getCurrentEvent()
         let (upcoming, current) = await (upcomingTask, currentTask)
+        // stop() while the queries ran: drop the result rather than fire a
+        // banner or refill the menu cache stop() just cleared.
+        guard isCurrent(gen) else { return }
 
         lock.locked {
             switch upcoming.error {
@@ -206,6 +230,7 @@ public final class CalendarSuggester: @unchecked Sendable {
             if let end = event.endDate, end <= now { continue }
 
             let cb = lock.locked { () -> (@Sendable (CalendarSuggestion) -> Void)? in
+                guard _running, generation == gen else { return nil }
                 firedFingerprints.insert(fp); return onSuggestionCb
             }
             cb?(CalendarSuggestion(source: "calendar", fingerprint: fp, event: event))
@@ -219,7 +244,10 @@ public final class CalendarSuggester: @unchecked Sendable {
             return true
         }.prefix(Self.menuMax))
 
-        let ucb = lock.locked { () -> (@Sendable ([CalendarEvent]) -> Void)? in cachedUpcoming = menu; return onUpcomingCb }
+        let ucb = lock.locked { () -> (@Sendable ([CalendarEvent]) -> Void)? in
+            guard _running, generation == gen else { return nil }
+            cachedUpcoming = menu; return onUpcomingCb
+        }
         ucb?(menu)
     }
 }
