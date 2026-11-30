@@ -214,7 +214,7 @@ public struct Summariser: Sendable {
         cxlog.info("Summarising \(transcriptPath)")
         let prompt = Self.buildNotesPrompt(transcript: transcript, transcriptPath: transcriptPath)
         let notes = try await llm.runLLM(prompt, progress: progress, options: options)
-        try Data(notes.utf8).write(to: URL(fileURLWithPath: outputPath))
+        try Self.writeNotes(notes, to: outputPath, sparing: transcriptPath)
         cxlog.info("Notes generated successfully: \(outputPath)")
         return outputPath
     }
@@ -242,8 +242,24 @@ public struct Summariser: Sendable {
 
         let prompt = Self.buildSessionPrompt(transcript: transcript, manifest: manifest)
         let notes = try await llm.runLLM(prompt, progress: progress, options: options)
-        try Data(notes.utf8).write(to: URL(fileURLWithPath: outputPath))
+        try Self.writeNotes(notes, to: outputPath, sparing: mergedTranscriptPath)
         cxlog.info("Notes generated successfully: \(outputPath)")
         return outputPath
+    }
+
+    /// Write notes to a path DERIVED from the transcript's, never onto the
+    /// transcript itself — it is the only copy of the meeting's text. A
+    /// symlink at the notes path that resolves to the transcript is refused;
+    /// any other symlink is replaced rather than followed, because the write
+    /// is a temp file + rename (third review, item 4).
+    static func writeNotes(_ notes: String, to outputPath: String, sparing inputPath: String) throws {
+        let resolvedOutput = URL(fileURLWithPath: outputPath).resolvingSymlinksInPath().path
+        let resolvedInput = URL(fileURLWithPath: inputPath).resolvingSymlinksInPath().path
+        if resolvedOutput == resolvedInput || outputPath == inputPath {
+            throw CXNotesError("Refusing to write notes to \(outputPath): it resolves to the transcript \(inputPath)")
+        }
+        guard AtomicFile.write(Data(notes.utf8), to: outputPath) else {
+            throw CXNotesError("Could not write notes to \(outputPath)")
+        }
     }
 }
