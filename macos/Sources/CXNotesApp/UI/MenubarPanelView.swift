@@ -169,24 +169,37 @@ public struct MenubarPanelView: View {
     }
 
     private func noteRow(_ note: PanelState.RecentNote) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Circle().fill(note.summaryFailed != nil ? Palette.record : (note.needsTriage ? Palette.warning : Palette.ok))
-                .frame(width: 6, height: 6).padding(.top, 5)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(note.title).font(.system(size: 12)).lineLimit(1)
-                Text(note.summaryFailed.map { "Summary failed — \($0)" }
-                     ?? (note.needsTriage ? "needs a home · \(note.when)" : "\(note.destination) · \(note.when)"))
-                    .font(.system(size: 10)).foregroundColor(Palette.textSecondary).lineLimit(1)
+        // Open and ⋯ are SIBLING buttons. A row-wide `.onTapGesture` used to
+        // sit over both and won every click, so ⋯ opened the note instead of
+        // its menu (found on the first real recording).
+        HStack(alignment: .top, spacing: 4) {
+            Button { model.actions.openPath(note.path) } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Circle().fill(note.summaryFailed != nil ? Palette.record : (note.needsTriage ? Palette.warning : Palette.ok))
+                        .frame(width: 6, height: 6).padding(.top, 5)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(note.title).font(.system(size: 12)).lineLimit(1)
+                        Text(note.summaryFailed.map { "Summary failed — \($0)" }
+                             ?? (note.needsTriage ? "needs a home · \(note.when)" : "\(note.destination) · \(note.when)"))
+                            .font(.system(size: 10)).foregroundColor(Palette.textSecondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            Spacer()
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(note.title)")
             if note.canResummarise {
                 Button("Retry") { model.actions.resummarise(note.sessionDir) }.controlSize(.mini)
             }
-            Button { model.actions.noteMenu(note) } label: { Image(systemName: "ellipsis") }
-                .buttonStyle(.plain).accessibilityLabel("Note actions")
+            Button { model.actions.noteMenu(note) } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 26, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Note actions")
         }
-        .contentShape(Rectangle())
-        .onTapGesture { model.actions.openPath(note.path) }
     }
 
     // MARK: Recording
@@ -218,14 +231,10 @@ public struct MenubarPanelView: View {
                 if rec.mode != "dual" {
                     Text("system only").font(.system(size: 10)).foregroundColor(Palette.warning)
                 }
-                // A filled danger button, as the Electron panel's `button.danger`
-                // was. `role: .destructive` on a default button draws grey on
-                // macOS, and Stop could not be found mid-meeting.
                 Button(role: .destructive, action: model.actions.stop) {
-                    Text("Stop & process")
+                    Text("Stop & process").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(DangerButtonStyle())
-                .accessibilityIdentifier("panel.stop")
+                .controlSize(.large)
                 HStack(spacing: 4) {
                     Image(systemName: "clock").font(.system(size: 10))
                     Text(watchLine(rec)).font(.system(size: 10))
@@ -338,19 +347,3 @@ struct TrackRow: View {
     private var chipColour: Color { stalled || silent ? Palette.record : (track.health == "unknown" ? Palette.warning : Palette.ok) }
 }
 
-/// The panel's one filled control: terracotta `--danger` with dark ink.
-struct DangerButtonStyle: ButtonStyle {
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundColor(Palette.dangerInk)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
-            .background((hovering || configuration.isPressed) ? Palette.dangerHover : Palette.danger)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(Rectangle())
-            .onHover { hovering = $0 }
-    }
-}
