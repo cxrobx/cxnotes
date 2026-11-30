@@ -57,6 +57,8 @@ public final class Coordinator {
     /// was in flight only between ticks of one synchronous section — so here a
     /// start in flight IS a recording: a settings save must not rebuild the
     /// recorders under it (invariant #11), and a second start is refused.
+    /// Identifies the start that holds `startInProgress` (see `endStartInProgress`).
+    var startClaimToken = 0
     var startInProgress = false
     /// Bumped at every accepted start. Anything that awaits (a probe, the
     /// startup watchdog's evidence collection) captures it first and acts only

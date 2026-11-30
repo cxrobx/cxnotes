@@ -77,7 +77,13 @@ final class FakeUI: AppUI {
     var trashed: [String] = []
 
     func notify(title: String, body: String, isError: Bool) { notifications.append((title, body, isError)) }
-    func alert(_ spec: AlertSpec) async -> Int { alerts.append(spec); return alertResponse }
+    /// When set, `alert` waits on it — holds a dialog open across other work.
+    var alertGate: AsyncGate?
+    func alert(_ spec: AlertSpec) async -> Int {
+        alerts.append(spec)
+        if let gate = alertGate { await gate.wait() }
+        return alertResponse
+    }
     func setTrayTitle(_ title: String) { trayTitle = title }
     func setTrayToolTip(_ tip: String) { toolTip = tip }
     func setTrayMenu(_ entries: [TrayMenuEntry]) { trayMenu = entries }
@@ -202,8 +208,20 @@ final class FakeRecorder: RecorderHandle {
 final class FakeLoginItems: LoginItemService {
     var openAtLogin = false
     var writes: [Bool] = []
-    func read() throws -> (openAtLogin: Bool, status: String) { (openAtLogin, openAtLogin ? "enabled" : "not-registered") }
-    func setOpenAtLogin(_ enabled: Bool) throws { writes.append(enabled); openAtLogin = enabled }
+    /// The NEXT read after a write throws (registration done, verification fails).
+    var failReadAfterNextWrite = false
+    private var failNextRead = false
+    /// Writes after the first are refused (macOS rejecting the rollback).
+    var refuseWritesAfterFirst = false
+    func read() throws -> (openAtLogin: Bool, status: String) {
+        if failNextRead { failNextRead = false; throw CXNotesError("could not read login items") }
+        return (openAtLogin, openAtLogin ? "enabled" : "not-registered")
+    }
+    func setOpenAtLogin(_ enabled: Bool) throws {
+        if refuseWritesAfterFirst && !writes.isEmpty { writes.append(enabled); return }
+        writes.append(enabled); openAtLogin = enabled
+        if failReadAfterNextWrite { failReadAfterNextWrite = false; failNextRead = true }
+    }
 }
 
 /// Counters and canned answers the fake services read.

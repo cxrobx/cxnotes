@@ -183,7 +183,18 @@ extension Coordinator {
         guard let target = currentProbeTarget() else { return }
         // Every await below can outlive this recording, or this part file;
         // act only on our own.
-        func stillOurs() -> Bool { isCurrent(target) }
+        // Not ours any more. If it is still this recording and only the part
+        // changed (the capture restarted onto a new file), say so rather than
+        // leave the panel on "probing" for the rest of the meeting (fourth
+        // review, item 4); a later probe answers for the new part.
+        func stillOurs() -> Bool {
+            if isCurrent(target) { return true }
+            if target.generation == recordingGeneration, isRecordingActive(), captureVerification?.verdict == "probing" {
+                captureVerification = CaptureVerdict(verdict: "inconclusive", confidence: "capture-restarted")
+                pushPanelState()
+            }
+            return false
+        }
         captureVerification = CaptureVerdict(verdict: "probing")
         pushPanelState()
 

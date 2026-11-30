@@ -343,8 +343,12 @@ public final class AppBackend: @preconcurrency SettingsBackend {
             // failure cannot leave a stored switch claiming startup is enabled.
             if let v = accepted["launchAtStartup"] { try c.startupLaunch.setEnabled(json: v) }
         } catch {
-            c.error("IPC settings:update failed: \(error.localizedDescription)")
-            return Self.fail(error.localizedDescription)
+            // Registration can succeed and its verification read then throw:
+            // put the OS back as it was, as for a failed save (fourth review,
+            // item 8).
+            let message = error.localizedDescription + restoreLoginItem(loginItemBefore)
+            c.error("IPC settings:update failed: \(message)")
+            return Self.fail(message)
         }
         // One write for the whole patch; a save that did not reach the disk
         // is reported as one (main.js: store.set threw → ipcFail), and none of
@@ -352,8 +356,8 @@ public final class AppBackend: @preconcurrency SettingsBackend {
         if !accepted.isEmpty && !c.store.set(accepted) {
             // The save failed, so the OS must not keep a change the settings
             // never recorded (third review, item 13).
-            if accepted["launchAtStartup"] != nil { restoreLoginItem(loginItemBefore) }
-            let message = "Could not save settings to \(c.store.path)"
+            let rollback = accepted["launchAtStartup"] != nil ? restoreLoginItem(loginItemBefore) : ""
+            let message = "Could not save settings to \(c.store.path)" + rollback
             c.error("IPC settings:update failed: \(message)")
             return Self.fail(message)
         }
@@ -364,21 +368,29 @@ public final class AppBackend: @preconcurrency SettingsBackend {
     }
 
     /// Put the OS login item back after a save that did not reach the disk.
-    /// Best effort: a failure here is logged, and the reported error is the
-    /// save's.
-    func restoreLoginItem(_ enabled: Bool) {
-        guard c.startupLaunch.getSettings().launchAtStartup != enabled else { return }
-        do { try c.startupLaunch.setEnabled(enabled) }
-        catch { c.error("Could not restore launch on startup after a failed save: \(error.localizedDescription)") }
+    /// Returns "" when the item is as it was, else a sentence to append to the
+    /// reported error: if macOS refuses the rollback too, the user must hear
+    /// that the login item and the settings now disagree, not just that the
+    /// save failed (fourth review, item 8).
+    @discardableResult
+    func restoreLoginItem(_ enabled: Bool) -> String {
+        guard c.startupLaunch.available, c.startupLaunch.getSettings().launchAtStartup != enabled else { return "" }
+        do {
+            try c.startupLaunch.setEnabled(enabled)
+            if c.startupLaunch.getSettings().launchAtStartup == enabled { return "" }
+        } catch {
+            c.error("Could not restore launch on startup after a failed save: \(error.localizedDescription)")
+        }
+        return " Launch on startup could not be put back as it was — check System Settings › General › Login Items."
     }
 
     public func resetSettings() async -> JSONValue {
+        let loginItemBefore = c.startupLaunch.getSettings().launchAtStartup
         do {
-            let loginItemBefore = c.startupLaunch.getSettings().launchAtStartup
             if c.startupLaunch.available { try c.startupLaunch.setEnabled(SettingsStore.launchAtStartupDefault) }
             guard c.store.clear() else {
-                if c.startupLaunch.available { restoreLoginItem(loginItemBefore) }
-                let message = "Could not reset settings in \(c.store.path)"
+                let rollback = restoreLoginItem(loginItemBefore)
+                let message = "Could not reset settings in \(c.store.path)" + rollback
                 c.error("IPC settings:reset failed: \(message)")
                 return Self.fail(message)
             }
@@ -395,8 +407,9 @@ public final class AppBackend: @preconcurrency SettingsBackend {
             c.applySettingsSideEffects(defaults)
             return Self.ok()
         } catch {
-            c.error("IPC settings:reset failed: \(error.localizedDescription)")
-            return Self.fail(error.localizedDescription)
+            let message = error.localizedDescription + restoreLoginItem(loginItemBefore)
+            c.error("IPC settings:reset failed: \(message)")
+            return Self.fail(message)
         }
     }
 

@@ -183,3 +183,116 @@ final class ThirdReviewTests: XCTestCase {
         XCTAssertFalse(status.transcription)
     }
 }
+
+/// Fourth review: a start's "in progress" claim is released by THAT start only.
+@MainActor
+final class FourthReviewStartTests: XCTestCase {
+    var h: Harness!
+    override func setUp() async throws { h = Harness() }
+    override func tearDown() async throws { h.cleanup() }
+
+    /// A failed start shows its setup dialog and only then unwinds. If a second
+    /// start began while the dialog was up, the first start's late release used
+    /// to end the SECOND start's claim and wake its Stop early: Stop came back
+    /// "skipped" and the second recording went live (fourth review, item 2).
+    func testAFailedStartsLateReleaseNeverEndsTheNextStartsClaim() async throws {
+        h.nextDualStartError = CXNotesError("sox exited 1: no sox")
+        let dialog = AsyncGate()
+        h.ui.alertGate = dialog
+        let first = Task { await h.startRecording(title: "Fails") }
+        await until { self.h.ui.alerts.count == 1 }
+        h.ui.alertGate = nil
+        h.nextDualStartError = nil
+        let startGate = AsyncGate()
+        h.dualStartGate = startGate
+        let second = Task { await h.startRecording(title: "Works") }
+        await until { (self.h.recordersMade.last { $0.isDual }?.recorder.startCalls ?? 0) == 1 && self.h.recordersMade.count > 2 }
+        let recorder = try XCTUnwrap(h.recordersMade.last { $0.isDual }?.recorder)
+        let stopping = Task { await h.coordinator.stopRecording("tray-menu") }
+        await drainMainQueue()
+        dialog.open()            // the first start unwinds now
+        await first.value
+        XCTAssertTrue(h.coordinator.isRecorderBusy(), "the second start is still in flight")
+        startGate.open()
+        await second.value
+        let outcome = await stopping.value
+        XCTAssertFalse(outcome.skipped, "the Stop belongs to the second recording and must stop it")
+        XCTAssertEqual(recorder.stopCalls, 1)
+        XCTAssertFalse(recorder.isRecording)
+    }
+}
+
+/// Fourth review, item 4: part changes inside one recording.
+@MainActor
+final class FourthReviewPartTests: XCTestCase {
+    var h: Harness!
+    override func setUp() async throws { h = Harness() }
+    override func tearDown() async throws { h.cleanup() }
+
+    /// An older part-change callback that arrives after a newer one must not
+    /// point the monitor back at the replaced part.
+    func testAnOutOfOrderPartChangeNeverRetargetsToAnOlderPart() async throws {
+        await h.startRecording(title: "Two restarts")
+        let dual = try XCTUnwrap(h.dual)
+        let dir = try XCTUnwrap(dual.sessionDir)
+        let part2 = join(dir, "system.part2.wav"), part3 = join(dir, "system.part3.wav")
+        dual.systemCaptureFile = part3          // the recorder is on part 3…
+        dual.onSystemPartChange?(part3)
+        dual.onSystemPartChange?(part2)         // …and part 2's callback lands late
+        await drainMainQueue()
+        XCTAssertEqual(h.coordinator.levelMonitor?.trackPaths["system"], part3)
+        _ = await h.coordinator.stopRecording()
+    }
+
+    /// The startup check abandoned because the capture restarted onto a new
+    /// part must not leave the panel on "probing".
+    func testAStartupCheckOverTakenByARestartDoesNotStayProbing() async throws {
+        let gate = AsyncGate()
+        h.verifyGate = gate
+        h.verdicts = [CaptureVerdict(verdict: "alive", confidence: "signature-detected")]
+        await h.startRecording(title: "Restarted during the check")
+        let dual = try XCTUnwrap(h.dual)
+        XCTAssertTrue(FS.writeText(String(repeating: "x", count: 200), to: try XCTUnwrap(dual.systemCaptureFile)))
+        await until { gate.arrivals == 1 }
+        XCTAssertEqual(h.coordinator.captureVerification?.verdict, "probing")
+        let part2 = join(try XCTUnwrap(dual.sessionDir), "system.part2.wav")
+        dual.systemCaptureFile = part2
+        h.coordinator.retargetSystemTrack(part2)
+        gate.open()
+        await until { self.h.coordinator.captureVerification?.verdict != "probing" }
+        XCTAssertEqual(h.coordinator.captureVerification?.verdict, "inconclusive")
+        XCTAssertEqual(h.coordinator.captureVerification?.confidence, "capture-restarted")
+        _ = await h.coordinator.stopRecording()
+    }
+}
+
+/// Fourth review, item 8: the login item's failure paths.
+@MainActor
+final class FourthReviewLoginItemTests: XCTestCase {
+    var h: Harness!
+    override func setUp() async throws { h = Harness() }
+    override func tearDown() async throws { h.cleanup() }
+
+    /// Registration went through but its verification read failed: the save
+    /// fails, and the OS must be put back as it was.
+    func testARegistrationWhoseVerificationFailsIsRolledBack() async {
+        h.loginItems.openAtLogin = false
+        h.loginItems.failReadAfterNextWrite = true
+        let r = await AppBackend(coordinator: h.coordinator).updateSettings(["launchAtStartup": true])
+        XCTAssertEqual(r["success"].boolValue, false)
+        XCTAssertFalse(h.loginItems.openAtLogin, "the login item is back as it was")
+    }
+
+    /// The disk save failed AND macOS refused the rollback: the error must say
+    /// the login item and the settings now disagree.
+    func testARefusedRollbackIsReportedNotHidden() async {
+        h.loginItems.openAtLogin = false
+        h.loginItems.refuseWritesAfterFirst = true
+        chmod(h.root, 0o500)
+        defer { chmod(h.root, 0o755) }
+        let r = await AppBackend(coordinator: h.coordinator).updateSettings(["launchAtStartup": true, "retentionDays": 30])
+        XCTAssertEqual(r["success"].boolValue, false)
+        XCTAssertTrue(h.loginItems.openAtLogin, "macOS refused the rollback")
+        XCTAssertTrue((r["error"].stringValue ?? "").contains("Login Items"), "and the user is told: \(r["error"])")
+    }
+}

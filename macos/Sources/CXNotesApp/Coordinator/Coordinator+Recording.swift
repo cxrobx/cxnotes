@@ -266,8 +266,13 @@ extension Coordinator {
         }
         store.set("meetingContext", context.flatJSON)
         // Claimed before the first await, so concurrent starts are impossible.
+        // The token makes the release belong to THIS start: it is released
+        // early on success or failure and again by the defer, and a late
+        // release must never end a later start's claim (fourth review, item 2).
+        startClaimToken += 1
+        let startToken = startClaimToken
         startInProgress = true
-        defer { endStartInProgress() }
+        defer { endStartInProgress(startToken) }
         // Fresh device answers for this recording, resolved off-main.
         await refreshRecorderInputs()
         // Reinitialise so the recorder picks up the new context.
@@ -297,6 +302,11 @@ extension Coordinator {
                 dual.onSystemPartChange = { [weak self] file in
                     Task { @MainActor in
                         guard let self, generation == self.recordingGeneration else { return }
+                        // Only the recorder's CURRENT part: callbacks can land
+                        // out of order, and an older one must not point the
+                        // monitor back at a part that has been replaced
+                        // (fourth review, item 4).
+                        guard self.dualRecorder?.systemCaptureFile == file else { return }
                         self.retargetSystemTrack(file)
                     }
                 }
@@ -304,12 +314,12 @@ extension Coordinator {
                     Task { @MainActor in await self?.handleAudioSystemHang(hang, generation: generation) }
                 }
                 let result = try await dual.start(warning: { cxlog.warn($0) })
-                endStartInProgress()
+                endStartInProgress(startToken)
                 log("Dual recording started in: \(result.sessionDir ?? "")")
                 writeMeetingSkeleton(result.sessionDir, context)
             } else if let single = recorder {
                 let result = try await single.start(warning: { cxlog.warn($0) })
-                endStartInProgress()
+                endStartInProgress(startToken)
                 currentRecordingPath = result.filepath
                 log("Recording started: \(result.filepath ?? "")")
                 log("System-only recording — skipping meeting skeleton (no session directory)")
@@ -336,7 +346,7 @@ extension Coordinator {
                                       "startTime": .number(scheduler.nowMs())])
             if let c = companion { emit("companion-mode-status", ["active": true, "provider": .string(c)]) }
         } catch {
-            endStartInProgress() // so the resumes below see nothing recording
+            endStartInProgress(startToken) // so the resumes below see nothing recording
             self.error("Recording did not start: \(error.localizedDescription)")
             startMeetingDetectorIfEnabled()
             startCalendarSuggesterIfEnabled()
@@ -356,7 +366,10 @@ extension Coordinator {
     /// The start is over (live or failed): release any Stop that arrived
     /// during it. Resumed waiters run after the start's synchronous tail, so
     /// they see the finished recording, never a half-started one.
-    func endStartInProgress() {
+    /// End the start that holds `token`. A no-op for any other (stale) token,
+    /// or when that start has already been ended.
+    func endStartInProgress(_ token: Int) {
+        guard startInProgress, token == startClaimToken else { return }
         startInProgress = false
         let waiters = startCompletionWaiters
         startCompletionWaiters = []
