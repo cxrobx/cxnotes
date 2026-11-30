@@ -26,6 +26,7 @@ public final class InProcessHelperHandle: HelperHandle, @unchecked Sendable {
     private var terminateHandler: (() -> Void)?
     private var forceKillHandler: (() -> Void)?
     private var terminateRequested = false
+    private var forceKilled = false
     /// Set when the handle finished because a signal had no handler — the CLI
     /// re-raises the signal so a parent sees a signal death, not an exit code.
     private(set) var unhandledSignal: Int32?
@@ -107,6 +108,7 @@ public final class InProcessHelperHandle: HelperHandle, @unchecked Sendable {
         if status != nil { lock.unlock(); return }
         let handler = forceKillHandler
         unhandledSignal = SIGKILL
+        forceKilled = true
         lock.unlock()
         finish(SIGKILL)
         handler?()
@@ -130,8 +132,17 @@ public final class InProcessHelperHandle: HelperHandle, @unchecked Sendable {
         if pending { handler() }
     }
 
+    /// Install the kill handler. A SIGKILL that landed BEFORE it was installed
+    /// (the registry can drain a handle the moment it is registered, before
+    /// the helper body has run this far) runs it now: the handle already
+    /// reports exit 9, so whatever the helper built must be torn down rather
+    /// than left running with no owner (invariants #3/#21).
     func onForceKill(_ handler: @escaping () -> Void) {
-        lock.lock(); forceKillHandler = handler; lock.unlock()
+        lock.lock()
+        let killed = forceKilled
+        if !killed { forceKillHandler = handler }
+        lock.unlock()
+        if killed { handler() }
     }
 
     /// stdout. A multi-line string (pretty-printed JSON) becomes several lines.

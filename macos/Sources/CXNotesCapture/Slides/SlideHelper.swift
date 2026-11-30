@@ -157,6 +157,8 @@ enum SlideHelper {
     }
 
     private static func capture(_ handle: InProcessHelperHandle, settings: SlideCaptureSettings, resolver: SourceResolver) async {
+        // Never start a capture on a handle that has already been killed.
+        guard !handle.hasExited else { return }
         let sink = SlideCaptureSink(
             stdout: { handle.out($0) },
             stderr: { handle.err($0) },
@@ -172,6 +174,7 @@ enum SlideHelper {
             }
         }
         handle.onForceKill { capture.abandon() }
+        guard !handle.hasExited else { return } // killed while the handlers went in
 
         do {
             // Never throws for an unresolvable source — that is a waiting state,
@@ -184,6 +187,12 @@ enum SlideHelper {
             return
         }
 
+        // Killed during start: the abandon may have run before the stream
+        // existed, so tear down what start just built.
+        if handle.hasExited && !handle.isTerminateRequested {
+            capture.abandon()
+            return
+        }
         guard !handle.isTerminateRequested, !handle.hasExited else { return }
         handle.err("STATUS: Slide capture running. Send SIGTERM or SIGINT to stop.")
     }

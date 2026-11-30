@@ -115,6 +115,9 @@ enum SCKAudioHelper {
         handle.err("STATUS: Initialising capture (sample rate: \(options.sampleRate), channels: \(options.channels), bit depth: \(options.bitDepth))")
         handle.err("STATUS: Output: \(options.outputPath)")
 
+        // A handle killed before this point (the quit drain, a stop) has
+        // already reported its exit: never start a capture nobody owns.
+        guard !handle.hasExited else { return }
         let sink = AudioCaptureSink(
             stderr: { handle.err($0) },
             streamDied: { handle.finish(EXIT_STREAM_DIED) }
@@ -134,6 +137,8 @@ enum SCKAudioHelper {
             }
         }
         handle.onForceKill { capture.abandon() }
+        // Killed while the handlers went in: the kill handler has run; do not start.
+        guard !handle.hasExited else { return }
 
         // Start capture
         do {
@@ -156,6 +161,12 @@ enum SCKAudioHelper {
             return
         }
 
+        // Killed DURING start: the abandon may have run before the stream
+        // existed, so tear down what start just built.
+        if handle.hasExited && !handle.isTerminateRequested {
+            capture.abandon()
+            return
+        }
         // Keep alive — terminate() will trigger stop. A stop that landed during
         // start has already torn the stream down; say nothing more.
         guard !handle.isTerminateRequested else { return }

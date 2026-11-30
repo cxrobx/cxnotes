@@ -309,6 +309,8 @@ enum CallHelper {
 
     static func watch(_ handle: InProcessHelperHandle, options: CallOptions, backend: CallTapBackend,
                       emit: @escaping (String, [String: Any]) -> Void, log: @escaping (String) -> Void) {
+        // Never start watching on a handle that has already been killed.
+        guard !handle.hasExited else { return }
         let queue = DispatchQueue(label: "io.cxnotes.call-audio-tap.watch")
         let watcher = CallWatcher(directory: URL(fileURLWithPath: options.directory), targetPid: options.targetPid,
                                   backend: backend, emit: emit, log: log)
