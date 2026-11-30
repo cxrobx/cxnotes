@@ -243,6 +243,10 @@ public final class SlideCaptureSession: @unchecked Sendable {
 
     /// How long `stop()` waits for the capture to flush its last slide.
     public static let stopFlushTimeout: TimeInterval = 3
+    /// After a missed flush: how long to wait for the force-kill to land.
+    public static let killReapTimeout: TimeInterval = 2
+    /// The summary's `reason` when the capture had to be force-killed.
+    public static let flushTimeoutReason = "flush-timeout"
 
     /// Stop and report. Waits (bounded) for the capture to finish: its stop
     /// settles the slide showing at the end and appends it to `slides.csv`, so
@@ -261,6 +265,18 @@ public final class SlideCaptureSession: @unchecked Sendable {
             let deadline = Date().addingTimeInterval(flushTimeout)
             while h.exitStatus == nil && Date() < deadline {
                 try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+            if h.exitStatus == nil {
+                // Missed its flush deadline. Left running, a late slide would
+                // change what is on disk after the summary was taken, so reap
+                // it now and say so in the summary (third review, item 11).
+                cxlog.warn("[slides] the capture did not flush within \(flushTimeout)s — force-killing it")
+                lock.withLock { reason = SlideCaptureSession.flushTimeoutReason }
+                h.forceKill()
+                let reaped = Date().addingTimeInterval(SlideCaptureSession.killReapTimeout)
+                while h.exitStatus == nil && Date() < reaped {
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                }
             }
         }
         return summary()

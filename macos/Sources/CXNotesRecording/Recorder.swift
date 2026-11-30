@@ -383,8 +383,14 @@ public final class DualTrackRecorder: @unchecked Sendable {
 
     /// Start the system capture against a file and wire its handlers. Shared
     /// by the initial start and every restart so the two cannot drift.
-    func spawnSystemCapture(_ outputFile: String) throws -> (HelperHandle, CaptureFlag) {
+    ///
+    /// The returned `ExitClaim` makes the capture's death handled ONCE: by its
+    /// exit handler, or — for a replacement that died while being spawned,
+    /// whose exit the restart's claim suppressed — by the restart itself at
+    /// publication (third review, item 2).
+    func spawnSystemCapture(_ outputFile: String) throws -> (HelperHandle, CaptureFlag, ExitClaim) {
         let flag = CaptureFlag()
+        let death = ExitClaim()
         let io = HelperIO(
             onStdoutLine: { cxlog.info("system capture stdout: \($0)") },
             onStderrLine: { line in
@@ -394,12 +400,12 @@ public final class DualTrackRecorder: @unchecked Sendable {
                 // it as "the system track is up" (gotcha #26).
                 if line.contains(RecorderCore.sckCapturingStatus) { flag.set() }
             },
-            onExit: { [weak self] code in self?.systemExited(code) })
+            onExit: { [weak self] code in self?.systemExited(code, death: death) })
         let h = try helpers.start(.sckAudio, arguments: RecorderCore.sckArguments(outputFile), io: io)
-        return (h, flag)
+        return (h, flag, death)
     }
 
-    private func systemExited(_ code: Int32) {
+    private func systemExited(_ code: Int32, death: ExitClaim) {
         let proceed: Bool = sync {
             // A restart kills on purpose and a stop kills in the ordinary way.
             // Neither is the capture failing.
@@ -412,6 +418,8 @@ public final class DualTrackRecorder: @unchecked Sendable {
                 }
                 return false
             }
+            // Already handled by the restart that published this capture.
+            guard death.claim() else { return false }
             manifest["tracks"]["system"]["status"] = "failed"
             return true
         }
@@ -477,7 +485,11 @@ public final class DualTrackRecorder: @unchecked Sendable {
             cxlog.warn("Not restarting system capture (\(verdict.reason ?? ""))")
             return RestartResult(restarted: false, reason: verdict.reason)
         }
-        defer { sync { restartingSystem = false } }
+        // Released at publication (below) or, on every other exit, here. A
+        // blanket release at return could clear the claim of the NEXT restart
+        // that a death found at publication has already started.
+        var claimReleased = false
+        defer { if !claimReleased { sync { restartingSystem = false } } }
         // Resolved BEFORE anything is killed: if the capture has gone missing
         // there is no replacement, and a silent capture still running is worth
         // more than none at all.
@@ -521,25 +533,42 @@ public final class DualTrackRecorder: @unchecked Sendable {
             return RestartResult(restarted: false, reason: "the recording stopped mid-restart")
         }
         do {
-            let (h, flag) = try spawnSystemCapture(nextFile)
+            let (h, flag, death) = try spawnSystemCapture(nextFile)
             // Publication re-checks ownership in the SAME critical section a
             // stop takes its kill list in: either the stop sees this handle, or
             // this sees the stop and reaps the replacement itself (gotcha #4).
-            let published: Bool = sync {
-                guard canOwnNewCapture() else { return false }
+            //
+            // It also asks whether the replacement is already dead. An exit
+            // during the spawn arrived while `restartingSystem` was set, so its
+            // handler took it for our own kill and dropped it; published as
+            // healthy, Stop would then have written `complete` over a dead
+            // capture (third review, item 2). The part is kept (invariant #22)
+            // and its death goes through the ordinary path — `failed`, and a
+            // restart only if the budget and the 30 s spacing allow.
+            let outcome: (published: Bool, diedWith: Int32?) = sync {
+                guard canOwnNewCapture() else { return (false, nil) }
                 systemProcess = h
                 systemCapturing = flag
                 systemParts.append(StitchPart(file: nextFile, bytes: 0, stoppedAt: nil, spawnedAt: clock.now()))
                 systemRestartCount += 1
                 lastSystemRestartAt = clock.now()
-                manifest["tracks"]["system"]["status"] = "recording"
                 manifest["tracks"]["system"]["restarts"] = .number(Double(systemRestartCount))
-                return true
+                let diedWith = h.exitStatus.flatMap { death.claim() ? $0 : nil }
+                manifest["tracks"]["system"]["status"] = diedWith == nil ? "recording" : "failed"
+                // From here an exit is the capture failing, not our restart.
+                restartingSystem = false
+                claimReleased = true
+                return (true, diedWith)
             }
-            guard published else {
+            guard outcome.published else {
                 cxlog.warn("Abandoning system capture restart — the recording stopped while the replacement started")
                 await stopWithTimeout(h, "replacement system")
                 return RestartResult(restarted: false, reason: "the recording stopped mid-restart")
+            }
+            if let code = outcome.diedWith {
+                cxlog.error("The replacement system capture exited as it started (code \(code))")
+                handleUnexpectedSystemExit(code)
+                return RestartResult(restarted: false, reason: "the replacement capture exited as it started (code \(code))")
             }
             cxlog.info("System capture restarted onto \(nextFile.lastPathComponent)")
             onSystemPartChange?(nextFile)
@@ -640,7 +669,7 @@ public final class DualTrackRecorder: @unchecked Sendable {
 
         // System audio (16 kHz mono — whisper.cpp's native format).
         do {
-            let (h, flag) = try spawnSystemCapture(systemFile!)
+            let (h, flag, _) = try spawnSystemCapture(systemFile!)
             sync { systemProcess = h; systemCapturing = flag }
         } catch {
             cxlog.error("System capture process error: \(error)")

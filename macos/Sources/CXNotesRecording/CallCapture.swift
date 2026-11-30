@@ -192,12 +192,9 @@ public enum CallCapture {
 
     public typealias SoxRunner = ([String]) async throws -> Void
 
-    /// Run sox by absolute path (invariant #20), throwing on failure.
-    public static let defaultSoxRunner: SoxRunner = { args in
-        let sox = try BinaryResolver.require("sox", installHint: "brew install sox")
-        let r = try await ProcessRunner.run(sox, args)
-        if !r.succeeded { throw CXNotesError(r.stderr.isEmpty ? "sox exited with code \(r.exitCode)" : r.stderr) }
-    }
+    /// Run sox by absolute path (invariant #20), throwing on failure — and
+    /// bounded by `RecorderCore.soxTimeout`, the same runner stitching uses.
+    public static let defaultSoxRunner: SoxRunner = RecorderCore.runSox
 
     /// Mix planned call segments into `system.wav`.
     ///

@@ -96,7 +96,10 @@ final class SlideCaptureTests: XCTestCase {
         h.started[0].exitOnTerminate = nil
         h.started[0].stdout(#"{"event":"resolved","mode":"meeting-window"}"#)
         let sum = await s.stop(flushTimeout: 0.05)
-        XCTAssertEqual(h.started[0].signals, ["SIGTERM"])
+        // It ignored SIGTERM past the flush deadline, so it is reaped and the
+        // summary says why (third review, item 11).
+        XCTAssertEqual(h.started[0].signals, ["SIGTERM", "SIGKILL"])
+        XCTAssertEqual(sum.reason, "flush-timeout")
         XCTAssertEqual(sum.keyframes, 2); XCTAssertEqual(sum.slides[1].mode, "shared-window")
         XCTAssertEqual(sum.directory, "/session/slides"); XCTAssertEqual(sum.events.count, 1)
     }

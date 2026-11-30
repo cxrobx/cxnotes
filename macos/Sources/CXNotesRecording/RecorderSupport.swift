@@ -248,11 +248,25 @@ public enum RecorderCore {
         "Recording size is \(Int(jsRound(Double(bytes) / (1024 * 1024))))MB. Consider stopping to avoid disk space issues."
     }
 
+    /// How long one stop-time sox call (stitching restart parts, mixing call
+    /// audio) may run. Generous — sox does a two-hour meeting in seconds — but
+    /// finite: a wedged sox must not hold `stopInProgress` forever. On timeout
+    /// the caller reports "not stitched / not mixed" as a warning and every
+    /// part stays on disk (invariant #22: parts are never deleted).
+    public static let soxTimeout: TimeInterval = 10 * 60
+
     /// Run sox by absolute path (invariant #20), throwing `sox exited N: <last line>`.
+    /// Shared by part stitching and the call mix, so both are bounded.
     public static let runSox: CallCapture.SoxRunner = { args in
         let sox = try BinaryResolver.require("sox", installHint: "brew install sox")
+        try await runSoxProcess(sox, args, timeout: soxTimeout)
+    }
+
+    /// The body of `runSox` against a given executable (a seam for tests).
+    static func runSoxProcess(_ sox: String, _ args: [String], timeout: TimeInterval) async throws {
         let r: ProcessResult
-        do { r = try await ProcessRunner.run(sox, args) } catch { throw CXNotesError("sox: \(error)") }
+        do { r = try await ProcessRunner.run(sox, args, timeout: timeout) } catch { throw CXNotesError("sox: \(error)") }
+        if r.timedOut { throw CXNotesError("sox did not finish within \(Int(timeout))s and was stopped") }
         if !r.succeeded {
             let last = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").last ?? ""
             throw CXNotesError("sox exited \(r.exitCode): \(last)")
@@ -303,6 +317,14 @@ public final class CaptureFlag: @unchecked Sendable {
     public init(_ value: Bool = false) { self.value = value }
     public var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
     public func set() { lock.lock(); value = true; lock.unlock() }
+}
+
+/// One-shot ownership of a capture's death: the first `claim()` wins.
+public final class ExitClaim: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+    public init() {}
+    public func claim() -> Bool { lock.withLock { defer { taken = true }; return !taken } }
 }
 
 /// What the recorder needs from slide capture. `SlideCaptureSession` conforms.
