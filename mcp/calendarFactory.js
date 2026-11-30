@@ -1,7 +1,12 @@
 'use strict';
 
 /**
- * Builds the MacOSCalendarSource the MCP server uses, with a process-lifecycle
+ * Builds the calendar source the MCP server uses: the SAME cxmail-first source
+ * as the app (cxmail's invites + its synced Google Calendar, EventKit as the
+ * fallback, chosen by the app's own `calendarSource` setting). It used to be
+ * EventKit only, so a meeting the MCP staged carried an EventKit fingerprint
+ * while the app, reading cxmail, looked it up by a cxmail one and never found
+ * it (invariant #12's handoff is keyed on the fingerprint). Built with a process-lifecycle
  * shim that mirrors the app's invariant #3 (all spawned children are tracked and
  * SIGTERM'd on shutdown). The MCP server is a long-lived stdio process, so a
  * helper left running after Ctrl-C would be an orphan (gotcha #4 territory).
@@ -15,7 +20,9 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { MacOSCalendarSource } = require('../services/calendarSources');
+const os = require('os');
+const { MacOSCalendarSource, CxmailCalendarSource, FallbackCalendarSource } = require('../services/calendarSources');
+const { STORE_DIR_NAMES } = require('../services/vaultLocator');
 const { resolveCalendarHelper } = require('../shared/paths');
 
 function helperExists(helperPath) {
@@ -24,6 +31,28 @@ function helperExists(helperPath) {
   } catch {
     return false;
   }
+}
+
+/**
+ * The app's calendar settings, read from its config.json (the MCP runs outside
+ * the app, like the standalone scripts' `readStoredLlmOptions`). Read live per
+ * query so a change in Settings applies without restarting the MCP. Any failure
+ * is the defaults, never a throw.
+ */
+function readStoredCalendarSettings({ home = os.homedir(), fsImpl = fs, storeDirNames = STORE_DIR_NAMES } = {}) {
+  for (const dirName of storeDirNames) {
+    try {
+      const parsed = JSON.parse(fsImpl.readFileSync(path.join(home, 'Library', 'Application Support', dirName, 'config.json'), 'utf-8'));
+      if (!parsed || typeof parsed !== 'object') continue;
+      return {
+        calendarSource: typeof parsed.calendarSource === 'string' ? parsed.calendarSource : 'auto',
+        cxmailCalendarMinConfidence: parsed.cxmailCalendarMinConfidence,
+      };
+    } catch {
+      continue;
+    }
+  }
+  return { calendarSource: 'auto', cxmailCalendarMinConfidence: undefined };
 }
 
 // Guard so repeated createCalendarSource() calls don't stack signal handlers.
@@ -37,7 +66,7 @@ let signalsWired = false;
  * @returns {{ source: MacOSCalendarSource, helperPath: string, killAll: Function }}
  * @throws {Error} code 'HELPER_MISSING' when the helper binary is absent
  */
-function createCalendarSource({ repoRoot = null, wireSignals = true } = {}) {
+function createCalendarSource({ repoRoot = null, wireSignals = true, readSettings = readStoredCalendarSettings } = {}) {
   const { command: helperPath, prefixArgs } = resolveCalendarHelper({
     repoRoot: repoRoot || path.resolve(__dirname, '..'),
     preferInstalled: true,
@@ -78,8 +107,20 @@ function createCalendarSource({ repoRoot = null, wireSignals = true } = {}) {
 
   // The native app takes the helper's subcommands behind `--calendar-helper`.
   const spawnHelper = (cmd, args, opts) => spawn(cmd, [...prefixArgs, ...args], opts);
-  const source = new MacOSCalendarSource({ helperPath, spawn: spawnHelper, registerProcess });
+  const macos = new MacOSCalendarSource({ helperPath, spawn: spawnHelper, registerProcess });
+  const cxmail = new CxmailCalendarSource({
+    spawn,
+    registerProcess,
+    getMinConfidence: () => readSettings().cxmailCalendarMinConfidence,
+  });
+  const source = new FallbackCalendarSource({
+    cxmail,
+    macos,
+    getMode: () => readSettings().calendarSource,
+    // stderr, never stdout: stdout is the MCP's JSON-RPC stream.
+    onPick: (label, mode) => process.stderr.write(`[calendar] source → ${label} (mode=${mode})\n`),
+  });
   return { source, helperPath, prefixArgs, killAll };
 }
 
-module.exports = { createCalendarSource, helperExists };
+module.exports = { createCalendarSource, helperExists, readStoredCalendarSettings };

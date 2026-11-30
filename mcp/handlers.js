@@ -123,7 +123,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        fingerprint: { type: 'string', description: 'occurrenceFingerprint (cal:<id>:<ISO start>)' },
+        fingerprint: { type: 'string', description: 'occurrenceFingerprint from list_upcoming_meetings (cxmail:<uid>:<ISO start>, or cal:<id>:<ISO start> from macOS Calendar)' },
         eventId: { type: 'string', description: 'calendar event id' },
       },
       additionalProperties: false,
@@ -139,7 +139,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        fingerprint: { type: 'string', description: 'occurrenceFingerprint (cal:<id>:<ISO start>)' },
+        fingerprint: { type: 'string', description: 'occurrenceFingerprint from list_upcoming_meetings (cxmail:<uid>:<ISO start>, or cal:<id>:<ISO start> from macOS Calendar)' },
         eventId: { type: 'string', description: 'calendar event id' },
         overrides: {
           type: 'object',

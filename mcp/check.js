@@ -41,7 +41,8 @@ async function main() {
 
   console.log('Requesting Calendar access (this may surface the macOS prompt)…');
   const state = await source.ensurePermission();
-  console.log(`Permission state: ${state}\n`);
+  console.log(`Permission state: ${state}`);
+  console.log(`Active source:    ${source.getActiveLabel ? source.getActiveLabel() : 'macos'}\n`);
 
   if (state === 'granted') {
     // Smoke-test a real query so the doctor proves end-to-end readiness.
