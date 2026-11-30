@@ -88,27 +88,56 @@ final class SlideCaptureTests: XCTestCase {
         XCTAssertEqual(s2.status, "error")
     }
 
-    func testStopSignalsAndReports() {
+    func testStopSignalsAndReports() async {
         let csv = ["offset_ms,file,width,height,mode,source",
                    "683,slide-000.jpg,1440,900,meeting-window,\"Zoom Meeting\"",
                    "40210,slide-001.jpg,1440,900,shared-window,\"Keynote\""].joined(separator: "\n")
         let (s, h) = sessionWith(csv: csv); s.start("/session")
         h.started[0].exitOnTerminate = nil
         h.started[0].stdout(#"{"event":"resolved","mode":"meeting-window"}"#)
-        let sum = s.stop()
+        let sum = await s.stop(flushTimeout: 0.05)
         XCTAssertEqual(h.started[0].signals, ["SIGTERM"])
         XCTAssertEqual(sum.keyframes, 2); XCTAssertEqual(sum.slides[1].mode, "shared-window")
         XCTAssertEqual(sum.directory, "/session/slides"); XCTAssertEqual(sum.events.count, 1)
     }
 
-    func testStopSafeWhenNothingStarted() {
+    func testStopSafeWhenNothingStarted() async {
         let (s, h) = sessionWith(); h.available = []
-        let sum = s.stop()
+        let sum = await s.stop()
         XCTAssertEqual(sum.keyframes, 0); XCTAssertNil(sum.directory)
+    }
+
+    /// The final slide is appended by the capture's own stop; the summary
+    /// must be read AFTER that, not straight after the signal.
+    func testStopWaitsForTheFinalSlideBeforeReporting() async {
+        let csv = SlideCSVBox("offset_ms,file,width,height,mode,source\n683,slide-000.jpg,1440,900,meeting-window,\"Zoom\"")
+        let h = FakeCaptureHelpers()
+        let s = SlideCaptureSession(helpers: h, clock: ManualClock(), readFile: { _ in csv.text })
+        s.start("/session")
+        h.started[0].exitOnTerminate = nil
+        h.started[0].onTerminate = { [h] in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) {
+                csv.text += "\n9000,slide-001.jpg,1440,900,meeting-window,\"Zoom\""
+                h.started[0].exit(0)
+            }
+        }
+        let sum = await s.stop(flushTimeout: 2)
+        XCTAssertEqual(sum.keyframes, 2, "the slide settled during stop is in the manifest")
     }
 
     func testUnreadableCsvIsZero() {
         let (s, _) = sessionWith(csv: nil); s.start("/session")
         XCTAssertEqual(s.summary().keyframes, 0)
+    }
+}
+
+
+final class SlideCSVBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _text: String
+    init(_ text: String) { _text = text }
+    var text: String {
+        get { lock.lock(); defer { lock.unlock() }; return _text }
+        set { lock.lock(); _text = newValue; lock.unlock() }
     }
 }

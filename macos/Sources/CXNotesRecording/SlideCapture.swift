@@ -241,14 +241,28 @@ public final class SlideCaptureSession: @unchecked Sendable {
         SlideStartResult(started: started, status: status, reason: reason)
     }
 
-    /// Stop the capture. Safe to call when nothing is running.
+    /// How long `stop()` waits for the capture to flush its last slide.
+    public static let stopFlushTimeout: TimeInterval = 3
+
+    /// Stop and report. Waits (bounded) for the capture to finish: its stop
+    /// settles the slide showing at the end and appends it to `slides.csv`, so
+    /// reading the CSV straight after `terminate()` — as the JS did, a SIGTERM
+    /// being async there too — dropped the final slide from the manifest
+    /// (second review, item 9).
+    /// Safe to call when nothing is running.
     @discardableResult
-    public func stop() -> SlideSummary {
-        lock.lock()
-        let h = handle
-        if h != nil { status = "stopping" }
-        lock.unlock()
-        h?.terminate()
+    public func stop(flushTimeout: TimeInterval = SlideCaptureSession.stopFlushTimeout) async -> SlideSummary {
+        let h: HelperHandle? = lock.withLock {
+            if handle != nil { status = "stopping" }
+            return handle
+        }
+        if let h {
+            h.terminate()
+            let deadline = Date().addingTimeInterval(flushTimeout)
+            while h.exitStatus == nil && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
         return summary()
     }
 

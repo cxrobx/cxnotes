@@ -844,7 +844,7 @@ public final class DualTrackRecorder: @unchecked Sendable {
 
         // Stop slides and record what they caught. Never fatal.
         if let slideCapture = sync({ self.slideCapture }) {
-            let summary = slideCapture.stop()
+            let summary = await slideCapture.stop(flushTimeout: SlideCaptureSession.stopFlushTimeout)
             sync {
                 manifest["slides"] = ["enabled": true, "status": .string(summary.status),
                                       "reason": summary.reason.map(JSONValue.string) ?? .null,
@@ -1040,12 +1040,17 @@ public final class DualTrackRecorder: @unchecked Sendable {
 
     /// Force cleanup (emergency shutdown).
     public func cleanup() {
-        let (sys, mic, call): (HelperHandle?, HelperHandle?, CallCapturing?) = sync {
+        let (sys, mic, call, slides): (HelperHandle?, HelperHandle?, CallCapturing?, SlideCapturing?) = sync {
             defer { isRecording = false }
-            return isRecording ? (systemProcess, micProcess, callCapture) : (nil, nil, nil)
+            // Timers too: a startup watchdog or health check left armed would
+            // fire into a recorder that no longer exists (second review, item 9).
+            startupWatchdog?.cancel(); startupWatchdog = nil
+            sckHealthInterval?.cancel(); sckHealthInterval = nil
+            return isRecording ? (systemProcess, micProcess, callCapture, slideCapture) : (nil, nil, nil, nil)
         }
         sys?.forceKill()
         mic?.forceKill()
         call?.kill()
+        slides?.kill()
     }
 }

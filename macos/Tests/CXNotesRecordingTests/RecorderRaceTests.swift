@@ -109,11 +109,21 @@ extension RecorderTests {
         }
         let (rec, _) = liveRecorder(h, dir: dir)
         rec.resolveCapture = { throw CXNotesError("capture module unavailable") }
-        var warnings: [String] = []
+        // Locked: the warning arrives on the recorder's queue while the test
+        // polls it (a plain captured var was a data race, caught by TSan).
+        let warnings = LockedStrings()
         _ = try await rec.start(warningCallback: { warnings.append($0) })
-        await until { !warnings.isEmpty }
+        await until { !warnings.all.isEmpty }
         let stopped = try await rec.stop()
         XCTAssertEqual(stopped.manifest["tracks"]["system"]["status"], "failed", "a 1 s prefix is not a complete track")
-        XCTAssertTrue(warnings.contains { $0.contains("could not be restarted") })
+        XCTAssertTrue(warnings.all.contains { $0.contains("could not be restarted") })
     }
+}
+
+
+final class LockedStrings: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    func append(_ s: String) { lock.lock(); items.append(s); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return items }
 }

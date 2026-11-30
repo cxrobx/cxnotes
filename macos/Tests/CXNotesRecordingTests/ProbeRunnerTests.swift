@@ -105,8 +105,12 @@ final class ProbeRunnerTests: XCTestCase {
     func testPlaySignatureRegistersPlayer() async {
         // Invariant #3: anything spawned must be reapable, including a hung afplay.
         final class Hung: PlayerHandle, @unchecked Sendable {
-            var killed = false
-            func terminate() {}; func forceKill() { killed = true }
+            // Locked: forceKill lands on the registry's queue while
+            // waitForExit polls (a plain var was a data race under TSan).
+            private let lock = NSLock()
+            private var _killed = false
+            var killed: Bool { lock.lock(); defer { lock.unlock() }; return _killed }
+            func terminate() {}; func forceKill() { lock.lock(); _killed = true; lock.unlock() }
             var hasExited: Bool { killed }
             func waitForExit() async -> Int32 { while !killed { try? await Task.sleep(nanoseconds: 5_000_000) }; return 9 }
         }

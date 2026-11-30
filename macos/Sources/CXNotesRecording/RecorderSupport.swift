@@ -308,7 +308,8 @@ public final class CaptureFlag: @unchecked Sendable {
 /// What the recorder needs from slide capture. `SlideCaptureSession` conforms.
 public protocol SlideCapturing: AnyObject {
     func start(_ sessionDir: String, options: SlideOptions, warningCallback: ((String) -> Void)?) -> SlideStartResult
-    func stop() -> SlideSummary
+    func stop(flushTimeout: TimeInterval) async -> SlideSummary
+    func kill()
 }
 extension SlideCaptureSession: SlideCapturing {}
 
