@@ -11,79 +11,61 @@
 
 | Component | Technology | Version |
 |-----------|------------|---------|
-| Runtime | Electron | 33.x |
-| Mic Capture | sox | system |
-| System Audio | ScreenCaptureKit (`native/sck-audio-capture`) — **no fallback** | macOS 13+ |
-| Transcription | whisper.cpp | local build |
-| Summarisation | Codex CLI → Claude CLI fallback (`runLLM`) | system CLIs |
-| Calendar Source | EventKit (Swift CLI helper) | macOS 13+ |
-| Config Store | electron-store | 8.x |
-| Build Tool | electron-builder | 24.x |
+| App | Native Swift — AppKit (`NSStatusItem`, `NSPanel`) + SwiftUI, SwiftPM package in `macos/` | macOS 13+ |
+| Mic Capture | sox (registered child process) | system |
+| System Audio | ScreenCaptureKit, in-process (`CXNotesCapture/SCKAudio`) — **no fallback** | macOS 13+ |
+| Call audio | Core Audio process tap of `avconferenced`, in-process (`CXNotesCapture/CallTap`) | macOS 14.2+ |
+| Transcription | Parakeet (`uvx parakeet-mlx`) → whisper.cpp fallback | system CLIs |
+| Summarisation | `runLLM` — Codex CLI → Claude CLI → Ollama | system CLIs |
+| Calendar Source | cxmail SQLite (read-only) → EventKit, in-process | macOS 13+ |
+| Config Store | `SettingsStore` over electron-store's `config.json` (unchanged format and location) | — |
+| Build | `scripts/build-native-app.sh` (swift build + bundle + codesign) | — |
+| MCP server / Watch receiver | Node (kept: no Electron in either) | Node 20+ |
 
-## Directory Structure
+**2026-11-30: Electron was dropped.** The app is a native Swift menu-bar app;
+every module was ported function by function with its tests (XCTest), and the
+four helper executables were folded in-process. This file's invariants and
+patterns still cite the JS names, because the Swift ports keep them — use the
+map below to find the code.
 
-```
-cxnotes/
-├── main.js                    # Electron main process, IPC, recording orchestration
-├── preload.js                 # contextBridge API for renderer
-├── summarise-only.js          # Standalone re-summarisation script
-├── setup.sh                   # Dependency installer
-├── renderer/
-│   ├── index.html             # Settings UI (sidebar nav + panes)
-│   ├── menubar-panel.html     # Tray popover: idle + recording states (self-contained)
-│   ├── app.js                 # UI logic, pane nav, mic dropdown, mode toggle, preflight
-│   ├── presenters.js          # Pure row/toast HTML; plain <script> AND module.exports
-│   └── styles.css             # macOS-style UI with dark mode
-├── services/
-│   ├── recorder.js            # Recorder (single) + DualTrackRecorder classes
-│   ├── transcriber.js         # whisper.cpp wrapper + transcribeSession()
-│   ├── transcriptMerger.js    # CSV parser + merge algorithm
-│   ├── summariser.js          # runLLM (Codex→Claude CLI) + generateSessionNotes() + vault export
-│   ├── noteFiler.js           # Pure: tiered vault auto-filing router (deterministic→LLM→Inbox)
-│   ├── vaultLocator.js        # Pure: resolve/detect the Obsidian vault (app + scripts share)
-│   ├── fileManager.js         # Directory structure, cleanup, stats
-│   ├── processRegistry.js     # Child-process tracking + SIGTERM→SIGKILL drain (inv #21)
-│   ├── trayMenu.js            # Pure: tray menu template (main.js builds it)
-│   ├── dependencies.js        # Pure: dependency reasoning; probing stays in main.js
-│   ├── recordingsList.js      # Pure: recordings list + storage summary for the UI
-│   ├── settingsSchema.js      # Pure: the settings:update accepted surface, as data
-│   ├── startupLaunch.js       # Native login-item registration (injected Electron app/store)
-│   ├── meetingDetector.js     # App-based meeting detection (Zoom/FaceTime/Meet)
-│   ├── calendarSuggester.js   # 60s poll, filter rules, fire pre-meeting banners
-│   ├── dismissalRegistry.js   # Shared dismiss-state owner (consulted by both)
-│   ├── silenceWatcher.js      # Timer-free silence-streak state machine (auto-stop)
-│   ├── markers.js             # Pure: live meeting markers (offset, persist, prompt block)
-│   ├── meetingTemplate.js     # Pure: event → context + skeleton markdown (app + MCP share)
-│   ├── meetingFilter.js       # Pure: the eligibility predicate (suggester + MCP share)
-│   ├── preparedMeetingStore.js # Directory-of-files handoff store (app reads/claims, MCP writes)
-│   └── calendarSources/       # Pluggable calendar source layer
-│       ├── index.js           # createCalendarSource() — builds the fallback wrapper
-│       ├── macOSCalendarSource.js  # Spawns calendar-helper Swift CLI (EventKit)
-│       ├── cxmailCalendarSource.js # Reads cxmail's SQLite read-only (sqlite3 CLI)
-│       ├── fallbackCalendarSource.js # cxmail primary → EventKit fallback ('auto')
-│       └── gmailCalendarSource.js  # v2 stub
-├── shared/
-│   └── paths.js               # Electron-free frozen paths + calendar-helper resolver (app + MCP share)
-├── mcp/                       # Standalone MCP server (stdio, no Electron, no ports)
-│   ├── server.js              # stdio server; 7 calendar/prepare tools
-│   ├── handlers.js            # Tool definitions + dispatch (pure of the SDK)
-│   ├── calendarFactory.js     # Builds MacOSCalendarSource + process-cleanup shim
-│   └── check.js               # `npm run mcp:check` permission doctor
-├── utils/
-│   └── audioDevices.js        # SCK probe + mic/output enumeration
-├── models/                    # whisper.cpp model files (ggml-base.en.bin)
-├── assets/                    # App icons
-├── native/
-│   ├── sck-audio-capture/     # ScreenCaptureKit system audio CLI
-│   └── calendar-helper/       # EventKit calendar CLI (request-access/upcoming/current)
-└── whisper.cpp/               # Local whisper.cpp build (git submodule/clone)
-```
+## JS → Swift map
+
+| Was (JS / helper) | Now (`macos/Sources/…`) |
+|---|---|
+| `main.js` (orchestration, IPC, tray, windows) | `CXNotesApp/` — the coordinator, `AppBackend` (the old `ipcMain.handle` bodies, contract `UI/SettingsBackend.swift`), status item, panels |
+| `renderer/*.html`, `app.js`, `presenters.js`, preloads | `CXNotesApp/UI/` (panel + prompts) and `CXNotesApp/Settings/` (settings window) |
+| `native/sck-audio-capture` | `CXNotesCapture/SCKAudio/` (`CXNotes --sck-audio-capture …`) |
+| `native/sck-slide-capture` | `CXNotesCapture/Slides/` (`CXNotes --sck-slide-capture …`) |
+| `native/call-audio-tap` | `CXNotesCapture/CallTap/` (`CXNotes --call-audio-tap …`) |
+| `native/calendar-helper` | `CXNotesCapture/Calendar/` (`CXNotes --calendar-helper …`) |
+| `shared/paths.js`, `utils/binaries.js`, `utils/fileLog.js`, `services/processRegistry.js` | `CXNotesKit/AppPaths`, `BinaryResolver`, `FileLog`, `Processes` |
+| electron-store + `main.js` defaults | `CXNotesKit/SettingsStore` |
+| `vaultLocator.js`, `vaultProfile.js`, `llmProviders.js`, `markers.js` | `CXNotesKit/Vault`, `LLMProviders`, `Markers` |
+| `recorder.js`, `levelMonitor.js`, `signalWatcher.js`, `silenceWatcher.js`, `captureProbe.js`, `probeRunner.js`, `startupWatchdog.js`, `fileManager.js`, `callCapture.js`, `slideCapture.js`, `utils/audioDevices.js`, `utils/audioProcessing.js` | `CXNotesRecording/` (same names) |
+| `transcriber.js`, `transcriptMerger.js`, `companion*.js`, `summariser.js`, `meetingContextBlock.js`, `speakerNames.js`, `slideText.js`, `silentTrackNotice.js`, `watchProcessor.js` | `CXNotesProcessing/` (`summariser.js` → `LLMRunner` + `Summariser` + `NoteNaming`; context/speaker/slide blocks → `PromptBlocks`) |
+| `noteFiler.js`, `calendarSources/*`, `calendarSuggester.js`, `meetingDetector.js`, `dismissalRegistry.js`, `meetingFilter.js`, `meetingTemplate.js`, `preparedMeetingStore.js`, `settingsSchema.js`, `glass.js`, `dependencies.js`, `recordingsList.js`, `trayMenu.js`, `noteMenu.js`, `startupLaunch.js` | `CXNotesFiling/` (trayMenu + noteMenu → `Menus`) |
+
+**Still Node, on purpose:** `mcp/` (the stdio server; its calendar queries go
+through the installed app's `--calendar-helper`), and the Watch receiver
+(`scripts/watch-receiver.{py,js}`, `services/watchReceiver.js`), which still
+imports the JS processing modules it always used. Those JS modules are kept
+only for these two consumers; the app no longer runs them.
+
+**The helpers' process isolation is gone, deliberately.** Slides and call
+audio were separate processes so a crash could never take system audio down
+(invariants #24/#26). In-process they each run on their own `SCStream`/IO
+queues, never share state, report through the old line/exit-code contract
+instead of throwing, and have no `fatalError` on a runtime path. A real crash
+now costs the whole app rather than one capture. `SubprocessCaptureHelpers`
+(Kit) satisfies the same protocol by re-invoking the app binary with
+`--<helper>`, so isolation can be restored per helper without touching the
+recorder.
 
 ## Critical Invariants (DO NOT BREAK)
 
 Qualification: A rule belongs here if (1) violating it breaks the system in non-obvious ways, (2) it's not self-evident from the code, and (3) it applies codebase-wide.
 
-1. **System audio is ScreenCaptureKit and NOTHING else — failing loudly beats recording silence**: `resolveSystemCaptureMethod()` (`services/recorder.js`) has one success case and three throws, each naming a single specific fix: helper binary missing → `npm run build:native`; grant refused → System Settings > Screen Recording; otherwise → requires macOS 13+. There is deliberately **no fallback**. Recording refuses to start rather than beginning a session that cannot capture the other side.
+1. **System audio is ScreenCaptureKit and NOTHING else — failing loudly beats recording silence**: `resolveSystemCaptureMethod()` (`services/recorder.js`) has one success case and three throws, each naming a single specific fix: capture module unavailable → reinstall CXNotes (was `npm run build:native` while it was a helper binary); grant refused → System Settings > Screen Recording; otherwise → requires macOS 13+. There is deliberately **no fallback**. Recording refuses to start rather than beginning a session that cannot capture the other side.
    - Why: the removed sox+BlackHole fallback could not fail loudly. BlackHole is a **cable, not a source** — it carries audio only when system output is routed into it via a Multi-Output Device, manual configuration the app can neither perform nor verify (the old check regexed a device *name*, which was wrong in both directions). Its failure mode was a correctly-sized, digitally-silent WAV discovered after the meeting. Measured over 58 sessions it engaged once and lost that meeting entirely; it never once captured successfully. A refusal costs seconds, a silent recording costs the meeting.
    - **Mid-flight, warn — never switch.** SCK can start cleanly and deliver nothing (gotcha #5), so `watchSckStartup` polls for real bytes and after `SCK_START_TIMEOUT_MS` (8s) fires `onNoAudio`, which **warns and keeps recording**: it marks the track `silent`, emits `sckSilentWarning()` naming the live output device, and leaves the mic track running. It used to swap capture methods here, which is how a *healthy but slow* SCK became a lost meeting under the old 3s timeout. Killing a working capture to chase a fallback is strictly worse than reporting the problem.
    - **Proof of signal, not proof of growth.** This invariant has always said a capture path "must be able to *prove* it is capturing real audio". It could not: every check in the system measured whether the file was GROWING, and a zero-filled WAV grows at exactly the byte rate of speech, so no growth check can ever fail (gotcha #16). Implemented 2026-08-14 by measuring samples — `LevelMonitor._readPeak` (tri-state; `null` is unreadable and is **never** evidence of silence) feeding `services/signalWatcher.js`, plus `measureWavPeak` over every sample at processing time. A verdict requires the system track to have produced nothing *while the mic has proven signal*; that corroboration is what separates a dead capture from "nothing is playing yet", which are otherwise identical. `health` (is the file growing) and `signal` (is it audio) are independent, and the pair that lost three meetings is `health: 'live'` with `signal: 'silent'`. **The PASSIVE half of this covers DUAL-track recordings only.** The corroboration that makes an inferred verdict trustworthy is also what limits it: with one track there is nothing to corroborate against, so `SignalWatcher` never fires in system-only mode. Since 2026-08-17 that is no longer the whole story — see invariant #23: an active probe needs no corroboration, so verification at recording start covers BOTH modes.

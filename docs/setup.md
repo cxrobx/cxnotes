@@ -4,43 +4,37 @@
 
 | Dependency | Purpose | Install |
 |------------|---------|---------|
-| macOS 13+ | ScreenCaptureKit requires it | — |
-| Node.js | Electron runtime | `brew install node` |
-| sox | Microphone capture | `brew install sox` |
+| macOS 13+ | ScreenCaptureKit requires it (call audio needs 14.2+) | — |
+| Xcode / CLT (`swift`) | Builds the native app in `macos/` | `xcode-select --install` |
+| sox | Microphone capture and audio post-processing | `brew install sox` |
 | Screen Recording grant | **System audio capture** (ScreenCaptureKit) | Granted on first record |
-| Xcode CLT (`swift`) | Builds `sck-audio-capture` + `calendar-helper` | `xcode-select --install` |
-| whisper.cpp | Local speech-to-text | Built via `setup.sh` |
-| Codex CLI | Local note generation CLI | `npm install -g @anthropic-ai/codex` |
+| Parakeet via `uv` (or whisper.cpp) | Local speech-to-text | `setup.sh` |
+| One summariser CLI | Notes and filing (`codex`, `claude` or `ollama`) | see README |
+| Node.js 20+ | Only for the MCP server, the Watch receiver and the JS test suite | `brew install node` |
 
 ## Quick Start
 
 ```bash
-# 1. Clone and install
 git clone <repo-url>
 cd cxnotes
-npm install
-
-# 2. Install system dependencies
-./setup.sh
-
-# 3. setup.sh builds the native helpers; this is the equivalent if you skip it.
-#    sck-audio-capture IS the system-audio path — `npm start` does not build it.
-npm run build:native
-
-# 4. Download whisper model (if setup.sh didn't)
-# Place ggml-base.en.bin in models/
-
-# 5. Install Codex CLI
-npm install -g @anthropic-ai/codex
-
-# 6. Launch
-npm start
+./setup.sh                      # sox, cmake, whisper.cpp + model, Parakeet, builds macos/
+scripts/build-and-install.sh    # bundle, sign, install /Applications/CXNotes.app, launch
 ```
+
+For a build without installing: `scripts/build-native-app.sh` → `macos/dist/CXNotes.app`.
+Tests: `swift test --package-path macos` (the app) and `npm install && npm test`
+(the Node side and the British-English gate).
+
+Signing uses the first "Developer ID Application" identity in the keychain, or
+`CXNOTES_SIGN_IDENTITY` (`-` for ad-hoc). Keep it the same between builds:
+Microphone, Screen Recording, System Audio Recording and Calendar grants are
+keyed to the app's signature, and since the four helpers were folded in, one
+grant covers each.
 
 ## System Audio Capture
 
-System audio — the other side of a call — is captured by **ScreenCaptureKit** via
-the `native/sck-audio-capture` Swift helper. It needs **no virtual audio device**
+System audio — the other side of a call — is captured by **ScreenCaptureKit**,
+in-process (`macos/Sources/CXNotesCapture/SCKAudio`). It needs **no virtual audio device**
 and no change to your output device. The only prerequisite is the macOS
 **Screen Recording** grant, which the app prompts for on first record
 (System Settings → Privacy & Security → Screen Recording).
@@ -48,17 +42,17 @@ and no change to your output device. The only prerequisite is the macOS
 Check the state at any time:
 
 ```bash
-native/sck-audio-capture/.build/release/sck-audio-capture --check
+/Applications/CXNotes.app/Contents/MacOS/CXNotes --sck-audio-capture --check
 # STATUS: ScreenCaptureKit available and permitted
 ```
 
-`resolveSystemCaptureMethod()` in `services/recorder.js` is the whole decision,
+`resolveSystemCaptureMethod()` in `CXNotesRecording/Recorder.swift` is the whole decision,
 and it has exactly one success case:
 
 | Condition | Result |
 |---|---|
 | SCK available **and** permitted | `sck` — records |
-| Helper binary not found | Throws: *build it with `npm run build:native`* |
+| Capture module unavailable | Throws: *reinstall CXNotes* |
 | Grant refused | Throws: *grant Screen Recording, then restart* |
 | SCK unavailable | Throws: *requires macOS 13 or later* |
 
@@ -87,10 +81,15 @@ See gotcha #2 and invariant #1.
 ## Build
 
 ```bash
-npm run build    # Produces dmg + zip in dist/
+scripts/build-native-app.sh     # swift build -c release, assemble + sign macos/dist/CXNotes.app
+scripts/build-and-install.sh    # the above, then install to /Applications and verify
 ```
 
-Build configuration is in `package.json` under `"build"`. The app is signed with hardened runtime and includes microphone entitlements via `entitlements.mac.plist`.
+The bundle recipe is `macos/Resources/Info.plist` (LSUIElement, every usage
+string) and `macos/Resources/CXNotes.entitlements` (hardened runtime: audio
+input, calendars, Apple Events). `build-and-install.sh` refuses to run while
+sox is capturing and checks dependencies under launchd's bare PATH
+(`CXNotes --check-dependencies`, gotcha #14).
 
 ## Re-summarise Existing Recordings
 

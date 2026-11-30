@@ -61,7 +61,8 @@ structured notes. The result is filed into the right folder of your vault.
 | | |
 |---|---|
 | macOS | 13 Ventura or newer (ScreenCaptureKit) |
-| Node.js | 20+ (24+ to run the test suite) |
+| Xcode / Command Line Tools | builds the native app (`swift`) |
+| Node.js | 20+, only for the MCP server, the Watch receiver and the JS tests (24+ for the suite) |
 | Homebrew | for sox, uv and cmake |
 | sox | required: records the microphone and checks tracks for silence |
 | A transcriber | Parakeet via `uv` (default), or whisper.cpp (optional fallback) |
@@ -75,14 +76,18 @@ than real time on it.
 ## Install
 
 ```bash
-npm install
-./setup.sh        # sox, cmake, whisper.cpp + model, Swift helpers, Parakeet
-npm start
+./setup.sh                      # sox, cmake, whisper.cpp + model, Parakeet, builds the app
+scripts/build-and-install.sh    # bundle, sign, install to /Applications, launch
 ```
 
 `setup.sh` is idempotent — re-running it after a partial or failed install is
 safe. The minimum to record and transcribe is sox plus `uv`; whisper.cpp is
 only the fallback transcriber, so a machine with `uv` does not need it.
+
+CXNotes is a native Swift menu-bar app (no Electron). Settings live where they
+always have, in `~/Library/Application Support/CXNotes/config.json`, so an
+install that ran the earlier Electron build keeps every setting, including its
+vault profile and filing rules.
 
 Then install **one** summariser:
 
@@ -125,7 +130,7 @@ Out of the box a note is exported as `<Who|Topic> <MM.DD.YY>.md` and filed by
 the summariser's best guess, into `Inbox/` when it is unsure, or into
 `Meetings/` when there is nothing to go on. CXNotes ships with no folders,
 clients or names of its own. Everything that is true of only your vault goes in
-two settings, in `~/Library/Application Support/cxnotes/config.json` (quit the
+two settings, in `~/Library/Application Support/CXNotes/config.json` (quit the
 app before editing; it reads them at start-up):
 
 ```json
@@ -167,33 +172,35 @@ an export.
 ## Development
 
 ```bash
-npm start          # run from source
-npm test           # 497 tests, plain node --test, no framework
-npm run build      # Swift helpers, then a signed .app + dmg
-npm run summaryonly <transcript>   # re-summarise without re-transcribing
-npm run mcp:check  # diagnose the MCP server's calendar permissions
+swift test --package-path macos     # the app: XCTest, every JS test ported
+scripts/build-native-app.sh         # signed macos/dist/CXNotes.app
+npm install && npm test             # British-English gate (JS + Swift), Node suites
+npm run summaryonly <transcript>    # re-summarise without re-transcribing
+npm run mcp:check                   # diagnose the MCP server's calendar permissions
 ```
 
-The test suite needs **Node 24+** — on Node 20 the glob in the test script
-matches nothing and it silently reports zero tests. `npm test` also runs a
-British-English spelling gate first.
+The capture modules double as diagnostics on the app binary:
+`CXNotes --sck-audio-capture --check`, `--sck-audio-capture <out.wav> --filter-shape including`,
+`--sck-slide-capture --probe`, `--call-audio-tap --request-access`,
+`--calendar-helper upcoming --window-minutes 120`.
 
 ### Layout
 
 | Path | |
 |---|---|
-| `main.js` | Electron main process — tray, windows, IPC, recording orchestration |
-| `renderer/` | Settings window, menu-bar panel, prompts, and their preloads |
-| `services/` | Everything with logic in it, and where the tests live |
-| `services/calendarSources/` | CXMail and EventKit adapters behind one interface |
-| `utils/` | Audio device enumeration, binary resolution, WAV repair |
-| `native/` | Two Swift CLIs: ScreenCaptureKit capture, EventKit calendar |
-| `mcp/` | Standalone MCP server — no Electron, no ports, stdio only |
-| `shared/` | Paths and helpers used by both the app and the MCP server |
-| `scripts/` | Maintenance and one-off tooling |
+| `macos/Sources/CXNotesApp` | The app shell: coordinator (the old main.js), status item, panel, prompts, settings window |
+| `macos/Sources/CXNotesCapture` | ScreenCaptureKit audio, slide keyframes, the call tap, EventKit — in-process |
+| `macos/Sources/CXNotesRecording` | Recorder, level/signal/silence watchers, capture probe, startup watchdog |
+| `macos/Sources/CXNotesProcessing` | Transcription, merge, companion check, summarisation, naming and export |
+| `macos/Sources/CXNotesFiling` | Vault auto-filing, calendar sources, banner logic, menus, settings schema |
+| `macos/Sources/CXNotesKit` | Paths, settings store, binary resolution, process registry, WAV, vault, providers |
+| `mcp/` | Standalone MCP server — stdio only, calls the app's `--calendar-helper` |
+| `services/`, `shared/`, `utils/` | The JS modules the MCP server and the Watch receiver still import |
+| `watch/` | The Apple Watch / iPhone capture app and its receiver docs |
+| `scripts/` | Build, install, maintenance and one-off tooling |
 
-Most of the interesting logic is deliberately pure and Electron-free so it can be
-tested without launching an app. The Electron files are meant to be thin.
+Most of the logic is deliberately pure and injectable so it can be tested
+without launching the app; the AppKit layer is meant to be thin.
 
 ### Before changing anything
 
