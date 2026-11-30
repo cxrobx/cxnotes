@@ -98,14 +98,19 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
     private let filterShape: FilterShape
     private let sink: AudioCaptureSink
 
-    private var stream: SCStream?
     private var wavWriter: SCKWAVWriter?
-    private var isRunning = false
 
-    /// Set by `stop()`/`abandon()` whatever the state, so a `start()` still in
-    /// flight sees it once ScreenCaptureKit answers and stops the new stream.
-    private let stateLock = NSLock()
-    private var stopRequested = false
+    /// Stream, running flag and stop request, under ONE lock, so a `stop()`
+    /// can never fall between `start()`'s "was a stop requested?" check and
+    /// its publication of the stream (second review, item 3).
+    private let life = StreamLifecycle<SCStream>()
+    private var isRunning: Bool { life.isRunning }
+    private var stream: SCStream? { life.currentStream }
+
+    /// Audio buffers arrive here IN ORDER. A concurrent global queue let two
+    /// consecutive buffers race for the writer lock and land out of order in
+    /// the WAV (second review, item 7).
+    private let audioQueue = DispatchQueue(label: "io.cxnotes.sck.audio", qos: .userInitiated)
 
     /// Guards `wavWriter`. Audio arrives on the sample-handler queue while
     /// `stop()` and the stream-death path finalise from other queues; the
@@ -138,25 +143,19 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
         super.init()
     }
 
-    /// Not async, so the lock is never held across a suspension point.
-    private func markStopRequested() {
-        stateLock.lock(); stopRequested = true; stateLock.unlock()
-    }
-
     private func installWriter(_ writer: SCKWAVWriter) {
         writerLock.lock(); wavWriter = writer; writerLock.unlock()
     }
 
-    private var wasStopRequested: Bool {
-        stateLock.lock(); defer { stateLock.unlock() }
-        return stopRequested
-    }
-
     /// Start capturing system audio
     func start() async throws {
-        guard !isRunning else {
+        guard life.beginStart() else {
+            // Stopped before it began: nothing to start, nothing to report.
+            if life.wasStopRequested { return }
             throw CaptureError.alreadyRunning
         }
+        var settled = false
+        defer { if !settled { life.abortStart() } }
 
         sink.stderr("DEBUG: Getting shareable content...")
 
@@ -209,7 +208,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
         // Both audio and screen outputs must be registered for SCK to deliver audio
         let captureStream = SCStream(filter: filter, configuration: config, delegate: self)
         try captureStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: .global(qos: .background))
-        try captureStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: .global(qos: .userInitiated))
+        try captureStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
 
         // Use completion handler instead of async version to avoid Swift concurrency deadlocks
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
@@ -224,14 +223,12 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
 
         // In-process only: a stop arrived while ScreenCaptureKit was starting.
         // The binary had already exited by now; here the stream would run on.
-        if wasStopRequested {
+        settled = true
+        guard life.publish(captureStream) else {
             try? await captureStream.stopCapture()
             try? finaliseWriter()
             return
         }
-
-        self.stream = captureStream
-        self.isRunning = true
 
         startFilterRefresh()
 
@@ -385,10 +382,15 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
 
     /// Stop capturing and finalise the WAV file
     func stop() async throws {
-        markStopRequested()
-        guard isRunning, let stream = stream else { return }
-
-        isRunning = false
+        guard let stream = life.requestStop() else {
+            // No published stream. If a start is in flight it sees the request
+            // when ScreenCaptureKit answers and stops + finalises itself; wait
+            // for that, so "stopped" is never reported over a live stream.
+            stopFilterRefresh()
+            await life.waitForStartToSettle()
+            try? finaliseWriter()
+            return
+        }
         stopFilterRefresh()
 
         do {
@@ -399,8 +401,6 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
 
         try finaliseWriter()
 
-        self.stream = nil
-
         sink.stderr("STATUS: Recording stopped")
     }
 
@@ -408,11 +408,8 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
     /// left; here the stream has to be stopped explicitly, and finalising the
     /// header on the way out costs nothing.
     func abandon() {
-        markStopRequested()
-        isRunning = false
+        let dying = life.requestStop()
         stopFilterRefresh()
-        let dying = stream
-        stream = nil
         dying?.stopCapture { _ in }
         try? finaliseWriter()
     }
@@ -446,7 +443,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, Syst
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
         sink.stderr("ERROR: SCStream stopped with error: \(error.localizedDescription)")
 
-        isRunning = false
+        _ = life.markDead()
         stopFilterRefresh()
 
         do {

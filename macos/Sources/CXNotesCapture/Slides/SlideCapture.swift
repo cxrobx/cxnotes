@@ -69,7 +69,34 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private let resolver: SourceResolver
     private let sink: SlideCaptureSink
 
-    private var stream: SCStream?
+    /// The live stream, guarded by `stopLock` together with `stoppedFlag`:
+    /// publishing a freshly started stream and `stop()` taking it are one
+    /// critical section, so a stop can never land between "was I stopped?"
+    /// and the publication and leave a stream running (second review, item 3).
+    private var _stream: SCStream?
+    private var stream: SCStream? { stopLock.lock(); defer { stopLock.unlock() }; return _stream }
+
+    /// Publish a started stream unless a stop got there first.
+    private func publish(_ s: SCStream) -> Bool {
+        stopLock.lock(); defer { stopLock.unlock() }
+        if stoppedFlag { return false }
+        _stream = s
+        return true
+    }
+
+    /// Mark stopped and take the stream, atomically.
+    private func stopAndTake() -> SCStream? {
+        stopLock.lock(); defer { stopLock.unlock() }
+        stoppedFlag = true
+        let s = _stream
+        _stream = nil
+        return s
+    }
+
+    /// Drop the stream (source lost) unless it has already been replaced.
+    private func detach(_ s: SCStream) {
+        stopLock.lock(); if _stream === s { _stream = nil }; stopLock.unlock()
+    }
     private let frameQueue = DispatchQueue(label: "io.cxnotes.slide-capture.frames")
     /// OCR runs here, never on `frameQueue`. Vision on a 1440px frame takes a
     /// couple of hundred milliseconds; spending that on the queue delivering
@@ -190,12 +217,11 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             let stream = SCStream(filter: Self.buildFilter(for: window), configuration: buildConfiguration(for: resolution), delegate: self)
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frameQueue)
             try await stream.startCapture()
-            if stopped {
+            guard publish(stream) else {
                 // Stopped while the stream was starting: it must not outlive us.
                 try? await stream.stopCapture()
                 return
             }
-            self.stream = stream
             currentResolution = resolution
             sink.stderr("STATUS: capturing \(resolution.mode) — \(resolution.detail)")
             emitEvent(["event": "resolved", "mode": resolution.mode, "detail": resolution.detail, "title": resolution.describedTitle])
@@ -205,15 +231,14 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     }
 
     func stop() async {
-        stopped = true
+        let live = stopAndTake()
         reresolveTimer?.cancel()
         reresolveTimer = nil
         speakerTimer?.cancel()
         speakerTimer = nil
-        if let stream {
-            try? await stream.stopCapture()
+        if let live {
+            try? await live.stopCapture()
         }
-        stream = nil
         frameQueue.sync {
             // A slide showing when the meeting ends is still a slide — let the
             // pending frame land before the handle closes.
@@ -228,13 +253,11 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
 
     /// SIGKILL: stop everything without waiting and without flushing.
     func abandon() {
-        stopped = true
+        let dying = stopAndTake()
         reresolveTimer?.cancel()
         reresolveTimer = nil
         speakerTimer?.cancel()
         speakerTimer = nil
-        let dying = stream
-        stream = nil
         dying?.stopCapture { _ in }
         frameQueue.async { [self] in
             settler.cancel()
@@ -359,7 +382,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             sink.stderr("STATUS: source lost (\(failure.reason)); detaching")
             emitEvent(["event": "source-lost", "detail": failure.reason])
             try? await stream.stopCapture()
-            self.stream = nil
+            detach(stream)
             currentResolution = nil
             lastUnresolvedReason = failure.reason
         } catch {
