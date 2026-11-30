@@ -22,7 +22,13 @@ public final class FileLog: @unchecked Sendable {
     private var handle: FileHandle?
     private var size: Int = 0
     private var disabled = false
-    public var echoToStderr = true
+    private var _echoToStderr = true
+    /// Echo each line to stderr too. Read on every write from any thread, so
+    /// it lives under the lock (second review, item 4).
+    public var echoToStderr: Bool {
+        get { lock.withLock { _echoToStderr } }
+        set { lock.withLock { _echoToStderr = newValue } }
+    }
     /// Opens the log for appending (a seam: tests stand in a slow volume).
     let opener: (String) throws -> FileHandle
 
