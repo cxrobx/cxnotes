@@ -405,9 +405,14 @@ public enum SettingsPresenters {
 
     /// The focus re-check: only while something is reported missing (the
     /// check is expensive, so it must not run on every focus).
+    ///
+    /// Only the DISPLAYED keys count. The result also carries `parakeet` and
+    /// `whisper` separately, and a Mac with only one transcriber (the normal
+    /// case) always has one of them false — counting those made every focus
+    /// re-run the blocking check. (Inherited from app.js, which did the same.)
     public static func shouldRecheckDependencies(_ deps: JSONValue?) -> Bool {
         guard let obj = deps?.objectValue else { return false }
-        return obj.values.contains { !$0.truthy }
+        return dependencyRows.contains { obj[$0.key] != nil && obj[$0.key]?.truthy == false }
     }
 
     /// `audio:preflight` result → rows. A non-array result is a failed run.

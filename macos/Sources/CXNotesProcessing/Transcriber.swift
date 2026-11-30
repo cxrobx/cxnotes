@@ -330,6 +330,13 @@ public struct Transcriber: Sendable {
         let txtBody = !sentences.isEmpty
             ? sentences.map { ($0["text"].stringValue ?? "").jsTrim }.filter { !$0.isEmpty }.joined(separator: "\n")
             : (result["text"].stringValue ?? "").jsTrim
+        // The size check below can never fire on a file holding at least "\n",
+        // so an empty Parakeet result passed as a transcript and the whisper
+        // fallback never ran (inherited from transcriber.js). Judge the text.
+        if txtBody.isEmpty {
+            try? FileManager.default.removeItem(atPath: jsonOut)
+            throw CXNotesError("Parakeet produced an empty transcript. Audio may be silent or corrupted.")
+        }
         try Data((txtBody + "\n").utf8).write(to: URL(fileURLWithPath: "\(prefix).txt"))
 
         if outputCsv {
@@ -368,7 +375,9 @@ public struct Transcriber: Sendable {
         cxlog.info("Output prefix: \(prefix)")
 
         let forceWhisper = (environment["CXNOTES_TRANSCRIBER"] ?? "").lowercased() == "whisper"
-        if !forceWhisper && findUv() != nil {
+        // Either runner counts: a standalone `parakeet-mlx` works without uv
+        // (`parakeetCommand()` prefers it), so gating on uv alone skipped it.
+        if !forceWhisper && parakeetCommand() != nil {
             do {
                 return try await transcribeWithParakeet(wavPath, prefix: prefix, outputCsv: outputCsv, progress: progress)
             } catch {

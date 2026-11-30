@@ -304,3 +304,16 @@ final class SettingsPresentersTests: XCTestCase {
         XCTAssertEqual(SettingsPresenters.denylist(from: " Lunch \n\nGym\n  "), ["Lunch", "Gym"])
     }
 }
+
+final class DependencyRecheckTests: XCTestCase {
+    /// A Parakeet-only Mac reports whisper:false; that must not trigger a
+    /// blocking re-check on every focus — only the five displayed rows count.
+    func testOneTranscriberMissingDoesNotTriggerARecheck() {
+        let parakeetOnly: JSONValue = ["sox": true, "parakeet": true, "whisper": false, "transcription": true,
+                                       "codex": true, "systemAudio": true, "mic": true]
+        XCTAssertFalse(SettingsPresenters.shouldRecheckDependencies(parakeetOnly))
+        var missingMic = parakeetOnly
+        missingMic["mic"] = false
+        XCTAssertTrue(SettingsPresenters.shouldRecheckDependencies(missingMic))
+    }
+}
