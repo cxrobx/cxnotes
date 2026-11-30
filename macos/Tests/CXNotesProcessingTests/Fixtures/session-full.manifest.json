@@ -1,0 +1,57 @@
+{
+  "startTime": "2026-07-31T14:05:00",
+  "tracks": {
+    "system": {
+      "label": "Avery"
+    },
+    "mic": {
+      "label": "Jordan"
+    }
+  },
+  "meetingContext": {
+    "title": "Portal Sync",
+    "participants": "Avery Stone, Riley Park",
+    "agenda": "Launch plan"
+  },
+  "markers": [
+    {
+      "atMs": 65000,
+      "offset": "01:05",
+      "label": "Pricing decision"
+    },
+    {
+      "atMs": 3725000,
+      "label": "  "
+    }
+  ],
+  "slideText": [
+    {
+      "file": "a.jpg",
+      "offsetMs": 842000,
+      "lines": [
+        "Roadmap",
+        "x",
+        "Q3 launch"
+      ]
+    },
+    {
+      "file": "b.jpg",
+      "offsetMs": 1000,
+      "text": "Agenda\nIntro"
+    }
+  ],
+  "speakerTimeline": [
+    {
+      "fromMs": 0,
+      "toMs": 60000,
+      "name": "Avery Stone",
+      "source": "roster"
+    },
+    {
+      "fromMs": 60000,
+      "toMs": 125000,
+      "name": "Riley Park",
+      "source": "screen"
+    }
+  ]
+}
