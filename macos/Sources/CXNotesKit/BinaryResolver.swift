@@ -23,7 +23,7 @@ public struct BinaryResolver: Sendable {
 
     public init(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        home: String = NSHomeDirectory(),
+        home: String = AppPaths.currentHome,
         extraDirs: [String] = [],
         isExecutable: @escaping @Sendable (String) -> Bool = { FS.isExecutable($0) },
         listDirectory: @escaping @Sendable (String) -> [String] = { FS.list($0) }

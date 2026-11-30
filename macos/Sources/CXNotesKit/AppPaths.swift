@@ -24,8 +24,16 @@ public struct AppPaths: Sendable {
 
     public let home: String
 
-    public init(home: String = NSHomeDirectory()) {
+    public init(home: String = AppPaths.currentHome) {
         self.home = home
+    }
+
+    /// `$HOME` when set, else the account's home directory. Honouring `$HOME`
+    /// is what lets a verification launch (`env -i HOME=<scratch> …`) run the
+    /// packaged app against a throwaway settings file and recordings folder.
+    public static var currentHome: String {
+        if let h = ProcessInfo.processInfo.environment["HOME"], h.hasPrefix("/") { return h }
+        return NSHomeDirectory()
     }
 
     public static let `default` = AppPaths()

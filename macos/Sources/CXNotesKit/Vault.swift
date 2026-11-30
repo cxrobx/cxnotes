@@ -10,7 +10,7 @@ public enum VaultLocator {
     public static let obsidianMarkerDir = ".obsidian"
 
     /// Expand a leading `~` and resolve to an absolute path. Nil for blank input.
-    public static func normalise(_ value: String?, home: String = NSHomeDirectory()) -> String? {
+    public static func normalise(_ value: String?, home: String = AppPaths.currentHome) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         var expanded = trimmed
         if expanded == "~" { expanded = home }
@@ -32,7 +32,7 @@ public enum VaultLocator {
 
     /// Obsidian's own registry: open vault first, then most recently used;
     /// entries whose folder no longer exists are pruned.
-    public static func listObsidianVaults(home: String = NSHomeDirectory(),
+    public static func listObsidianVaults(home: String = AppPaths.currentHome,
                                           exists: (String) -> Bool = FS.exists) -> [RegisteredVault] {
         let registry = AppPaths(home: home).obsidianRegistry
         guard let parsed = JSONFile.read(registry), let vaults = parsed["vaults"].objectValue else { return [] }
@@ -45,7 +45,7 @@ public enum VaultLocator {
         return out.sorted { a, b in a.open == b.open ? a.ts > b.ts : a.open }
     }
 
-    public static func detect(home: String = NSHomeDirectory(), preferPaths: [String] = [],
+    public static func detect(home: String = AppPaths.currentHome, preferPaths: [String] = [],
                               exists: (String) -> Bool = FS.exists) -> String? {
         for candidate in preferPaths {
             if let dir = normalise(candidate, home: home), exists(dir) { return dir }
@@ -54,7 +54,7 @@ public enum VaultLocator {
     }
 
     /// The stored `vaultDirectory`, distinguishing absent from cleared.
-    public static func readStoredSetting(home: String = NSHomeDirectory()) -> (present: Bool, path: String?) {
+    public static func readStoredSetting(home: String = AppPaths.currentHome) -> (present: Bool, path: String?) {
         for candidate in AppPaths(home: home).storeConfigCandidates {
             guard let parsed = JSONFile.read(candidate)?.objectValue else { continue }
             if let value = parsed["vaultDirectory"] {
@@ -65,7 +65,7 @@ public enum VaultLocator {
     }
 
     /// For non-app callers (scripts, the Watch path): override → stored → detect.
-    public static func resolveForScript(overridePath: String? = nil, home: String = NSHomeDirectory(),
+    public static func resolveForScript(overridePath: String? = nil, home: String = AppPaths.currentHome,
                                         preferPaths: [String] = []) -> String? {
         if let o = normalise(overridePath, home: home) { return o }
         let stored = readStoredSetting(home: home)
@@ -197,7 +197,7 @@ public struct VaultProfile: Equatable, Sendable {
     }
 
     /// The stored profile + filing rules, as the scripts read them.
-    public static func readStored(home: String = NSHomeDirectory()) -> (profile: VaultProfile, filingRules: [JSONValue]) {
+    public static func readStored(home: String = AppPaths.currentHome) -> (profile: VaultProfile, filingRules: [JSONValue]) {
         for candidate in AppPaths(home: home).storeConfigCandidates {
             guard let parsed = JSONFile.read(candidate), parsed.objectValue != nil else { continue }
             return (normalise(parsed["vaultProfile"]), parsed["vaultFilingRules"].arrayValue ?? [])

@@ -94,7 +94,7 @@ public struct LLMOptions: Equatable, Sendable {
     }
 
     /// For non-app callers: read the stored config file directly.
-    public static func readStored(home: String = NSHomeDirectory()) -> LLMOptions {
+    public static func readStored(home: String = AppPaths.currentHome) -> LLMOptions {
         for candidate in AppPaths(home: home).storeConfigCandidates {
             guard let parsed = JSONFile.read(candidate), let obj = parsed.objectValue, obj["llmProvider"] != nil else { continue }
             return from(provider: parsed["llmProvider"], strict: parsed["llmProviderStrict"], models: parsed["llmModels"])
