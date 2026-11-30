@@ -17,17 +17,26 @@ public final class FileLog: @unchecked Sendable {
     private let dir: String
     private let maxBytes: Int
     private let keep: Int
-    private let lock = NSLock()
+    /// Guards ONLY the caller-facing flags (`disabled`, `echoToStderr`), and is
+    /// never held across I/O. The file handle and size belong to `queue`
+    /// alone, so they need no lock. Sharing one lock between the two let a
+    /// slow open on the queue block the next caller's `write()` — the main
+    /// thread, at launch (third review, item 10).
+    private let stateLock = NSLock()
     private let queue = DispatchQueue(label: "io.cxnotes.file-log", qos: .utility)
     private var handle: FileHandle?
     private var size: Int = 0
-    private var disabled = false
+    private var _disabled = false
+    private var disabled: Bool {
+        get { stateLock.withLock { _disabled } }
+        set { stateLock.withLock { _disabled = newValue } }
+    }
     private var _echoToStderr = true
     /// Echo each line to stderr too. Read on every write from any thread, so
-    /// it lives under the lock (second review, item 4).
+    /// it lives under the state lock (second review, item 4).
     public var echoToStderr: Bool {
-        get { lock.withLock { _echoToStderr } }
-        set { lock.withLock { _echoToStderr = newValue } }
+        get { stateLock.withLock { _echoToStderr } }
+        set { stateLock.withLock { _echoToStderr = newValue } }
     }
     /// Opens the log for appending (a seam: tests stand in a slow volume).
     let opener: (String) throws -> FileHandle
@@ -83,7 +92,7 @@ public final class FileLog: @unchecked Sendable {
         // Stamped now, not when the queue gets to it.
         let at = Date()
         let echo = echoToStderr
-        let accepted = !lock.withLock { disabled }
+        let accepted = !disabled
             && !Self.skipPatterns.contains(where: { text.range(of: $0, options: .regularExpression) != nil })
         queue.async { [self] in
             if echo { try? FileHandle.standardError.write(contentsOf: Data("[\(level)] \(text)\n".utf8)) }
@@ -92,9 +101,8 @@ public final class FileLog: @unchecked Sendable {
         return accepted
     }
 
-    /// Runs on `queue` only.
+    /// Runs on `queue` only; takes no lock across the I/O.
     private func append(_ level: String, _ text: String, at: Date) {
-        lock.lock(); defer { lock.unlock() }
         if disabled { return }
         do {
             if handle == nil { try open() }

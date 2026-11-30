@@ -13,6 +13,12 @@ import Foundation
 ///   `vaultDirectory` is deliberately absent from the defaults for that reason.
 /// - Unknown keys are preserved on write — including ones another writer
 ///   added after launch (every write merges into the current file).
+/// - Writes are serialised within this process only. There is NO
+///   cross-process lock: the app is the only writer, and the Node scripts and
+///   the Watch receiver only read (each write is an atomic rename, so a reader
+///   sees the old file or the new one, never half of one). A second writer
+///   process could lose an update in the read-merge-write window — add a file
+///   lock before introducing one.
 public final class SettingsStore: @unchecked Sendable {
     public static let launchAtStartupDefault = true
     public static let transparencyDefault = 0.38
