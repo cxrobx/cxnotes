@@ -178,3 +178,31 @@ final class StdinTests: XCTestCase {
         XCTAssertEqual(echoed.stdout, "hello")
     }
 }
+
+final class AtomicFileModeTests: XCTestCase {
+    /// Fourth review, item 7: an atomic rewrite keeps a private file private.
+    func testARewriteKeepsAnExistingFilesMode() throws {
+        let dir = NSTemporaryDirectory() + "cxnotes-mode-\(UUID().uuidString)"
+        FS.mkdirp(dir)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let path = join(dir, "notes.md")
+        FS.writeText("old", to: path)
+        chmod(path, 0o600)
+        XCTAssertTrue(AtomicFile.write(Data("new".utf8), to: path))
+        XCTAssertEqual(FS.readText(path), "new")
+        let mode = (try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(mode, 0o600, "a private note must not become world-readable on rewrite")
+    }
+
+    func testANewFileGetsTheDefaultOrTheExplicitMode() throws {
+        let dir = NSTemporaryDirectory() + "cxnotes-mode-\(UUID().uuidString)"
+        FS.mkdirp(dir)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let a = join(dir, "a"), b = join(dir, "b")
+        XCTAssertTrue(AtomicFile.write(Data("x".utf8), to: a))
+        XCTAssertTrue(AtomicFile.write(Data("x".utf8), to: b, mode: 0o600))
+        let perm = { (p: String) in (try? FileManager.default.attributesOfItem(atPath: p)[.posixPermissions] as? NSNumber)?.intValue }
+        XCTAssertEqual(perm(a), 0o644)
+        XCTAssertEqual(perm(b), 0o600)
+    }
+}

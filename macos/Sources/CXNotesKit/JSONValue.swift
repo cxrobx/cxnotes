@@ -168,12 +168,29 @@ public enum JSONFile {
 
 public enum AtomicFile {
     @discardableResult
+    /// Permission bits of a REGULAR file at `path` (not followed through a
+    /// symlink), or nil.
+    static func existingRegularFileMode(_ path: String) -> Int? {
+        var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        return Int(st.st_mode & 0o7777)
+    }
+
     public static func write(_ data: Data, to path: String, mode: Int? = nil) -> Bool {
         let dir = (path as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let tmp = "\(path).\(UUID().uuidString).tmp"
-        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, mode_t(mode ?? 0o644))
+        // Rewriting a file must not widen who can read it: with no explicit
+        // mode, keep an existing regular file's permission bits (a private
+        // 0600 note stayed 0600 before the rewrite became atomic; fourth
+        // review, item 7). A symlink at the path is being replaced, not
+        // followed, so its target's mode is not inherited.
+        let exact = mode ?? Self.existingRegularFileMode(path)
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, mode_t(exact ?? 0o644))
         guard fd >= 0 else { return false }
+        // open() applies the umask. For an explicit or preserved mode set the
+        // exact bits; a brand-new file keeps the umask's say (never wider).
+        if let exact { fchmod(fd, mode_t(exact)) }
         var ok = data.withUnsafeBytes { buf -> Bool in
             var offset = 0
             while offset < buf.count {
