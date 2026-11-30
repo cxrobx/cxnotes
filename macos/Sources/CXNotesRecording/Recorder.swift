@@ -473,6 +473,27 @@ public final class DualTrackRecorder: @unchecked Sendable {
         }
     }
 
+    /// The current system capture has EXITED (its status is visible) — record
+    /// it as failed now, whether or not its exit callback has arrived. The
+    /// in-process handle publishes its status before running `onExit`, and a
+    /// callback that lands after the restart gave up, or after Stop began,
+    /// was being suppressed: the partial track was then filed `complete`
+    /// (sixth review, item 1). Status beats callbacks.
+    func markSystemFailedIfDead() {
+        sync {
+            guard let p = systemProcess, p.exitStatus != nil else { return }
+            if manifest["tracks"]["system"]["status"].stringValue != "silent" {
+                manifest["tracks"]["system"]["status"] = "failed"
+            }
+            _ = currentSystemDeath?.claim()
+        }
+    }
+
+    /// The file the system capture is writing NOW — from the recorder's own
+    /// parts, never from the order part-change callbacks happened to arrive in
+    /// (sixth review, item 5).
+    public var currentSystemPartFile: String? { sync { systemParts.last?.file ?? systemFile } }
+
     /// Still live enough to own a new capture? The one condition that can flip
     /// WHILE a restart is in flight.
     func canOwnNewCapture() -> Bool { sync { isRecording && !stopping } }
@@ -523,6 +544,7 @@ public final class DualTrackRecorder: @unchecked Sendable {
             if let resolveCapture { _ = try await resolveCapture() } else { _ = try await RecorderCore.resolveSystemCaptureMethod(helpers: helpers) }
         } catch {
             cxlog.error("System capture restart refused: \(error)")
+            markSystemFailedIfDead()
             return RestartResult(restarted: false, reason: "\(error)")
         }
         cxlog.warn("Restarting system capture: \(reason)")
@@ -603,6 +625,7 @@ public final class DualTrackRecorder: @unchecked Sendable {
             return RestartResult(restarted: true, reason: nil, file: nextFile)
         } catch {
             cxlog.error("System capture restart failed: \(error)")
+            markSystemFailedIfDead()
             warningCallback?("System audio stopped and could not be restarted: \(error)")
             return RestartResult(restarted: false, reason: "\(error)")
         }
@@ -839,6 +862,12 @@ public final class DualTrackRecorder: @unchecked Sendable {
             trace?.mark("stop requested")
             guard isRecording else { throw CXNotesError("Nothing is being recorded right now") }
             let duration = clock.now() - (startTime ?? clock.now())
+            // A system capture already dead when Stop arrives died on its own,
+            // however late its callback is (sixth review, item 1).
+            if let p = systemProcess, p.exitStatus != nil, !restartingSystem,
+               manifest["tracks"]["system"]["status"].stringValue != "silent" {
+                manifest["tracks"]["system"]["status"] = "failed"
+            }
             isRecording = false
             // BEFORE the kills, so the system capture's exit reads as an
             // ordinary stop rather than a death that triggers a restart.
@@ -858,6 +887,14 @@ public final class DualTrackRecorder: @unchecked Sendable {
         async let s: Void = stopWithTimeout(sys, "system")
         async let m: Void = stopWithTimeout(mic, "mic")
         _ = await (s, m)
+        // Exit 1 from the system capture's stop: its teardown had not finished
+        // (`teardownPending`). The audio may still be good, so the measured
+        // status stands — but the manifest says the stop was not clean, and
+        // the log says why (sixth review, item 4).
+        if sys?.exitStatus == CaptureHelperKind.exitError {
+            cxlog.warn("System capture did not stop cleanly (exit 1) — the WAV header was repaired from disk")
+            sync { manifest["tracks"]["system"]["stopIncomplete"] = true }
+        }
         // Small delay to let files flush.
         await clock.sleep(ms: RecorderCore.stopFlushMs)
 

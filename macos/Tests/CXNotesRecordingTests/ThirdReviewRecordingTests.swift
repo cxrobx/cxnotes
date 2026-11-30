@@ -109,3 +109,76 @@ extension RecorderTests {
         XCTAssertEqual(stopped.manifest["tracks"]["system"]["status"], "failed", "a partial track is not complete")
     }
 }
+
+/// Sixth review: the capture's exit STATUS decides, not when its callback lands.
+extension RecorderTests {
+    private func liveStarted() async throws -> (DualTrackRecorder, FakeCaptureHelpers, FakeHelperHandle) {
+        let h = FakeCaptureHelpers()
+        h.onStart = { handle in
+            writeCapture(handle.arguments[0], 2)
+            handle.stderr("STATUS: Capturing system audio")
+        }
+        let (rec, _) = liveRecorder(h, dir: makeTempDir())
+        _ = try await rec.start()
+        return (rec, h, try XCTUnwrap(h.started(.sckAudio).first))
+    }
+
+    /// Item 1a: died during preflight, the preflight failed, and the exit
+    /// callback only arrives once Stop has begun (when it is suppressed).
+    func testAPreflightDeathWhoseCallbackLandsDuringStopIsStillFailed() async throws {
+        let (rec, _, original) = try await liveStarted()
+        let gate = AsyncGate()
+        rec.resolveCapture = { await gate.wait(); throw CXNotesError("capture module unavailable") }
+        let restarting = Task { await rec.restartSystemCapture("no audio") }
+        await until { gate.arrivals == 1 }
+        original.exitDeferringCallback(RecorderCore.exitStreamDied)
+        gate.open()
+        _ = await restarting.value
+        let stopping = Task { try await rec.stop() }
+        original.deliverDeferredExit()
+        let stopped = try await stopping.value
+        XCTAssertEqual(stopped.manifest["tracks"]["system"]["status"], "failed")
+    }
+
+    /// Item 1b: died during preflight, preflight succeeded, the replacement
+    /// failed to launch, and the callback is still pending.
+    func testAPreflightDeathFollowedByAFailedReplacementIsStillFailed() async throws {
+        let (rec, h, original) = try await liveStarted()
+        let gate = AsyncGate()
+        rec.resolveCapture = { await gate.wait(); return "sck" }
+        let restarting = Task { await rec.restartSystemCapture("no audio") }
+        await until { gate.arrivals == 1 }
+        original.exitDeferringCallback(RecorderCore.exitStreamDied)
+        h.startError = CXNotesError("could not start the capture")
+        gate.open()
+        let r = await restarting.value
+        XCTAssertFalse(r.restarted)
+        XCTAssertEqual(rec.manifest["tracks"]["system"]["status"], "failed")
+        h.startError = nil
+        let stopped = try await rec.stop()
+        XCTAssertEqual(stopped.manifest["tracks"]["system"]["status"], "failed")
+    }
+
+    /// Item 4: a system capture whose stop exits 1 (teardown pending) is
+    /// recorded as an unclean stop; its measured audio still counts.
+    func testAnUncleanSystemStopIsRecorded() async throws {
+        let (rec, _, original) = try await liveStarted()
+        original.exitOnTerminate = CaptureHelperKind.exitError
+        let stopped = try await rec.stop()
+        XCTAssertEqual(stopped.manifest["tracks"]["system"]["stopIncomplete"], true)
+        XCTAssertNotEqual(stopped.manifest["tracks"]["system"]["status"], "failed", "audible audio is not discarded")
+    }
+
+    /// Item 5: the current part comes from the recorder, whatever order the
+    /// part-change callbacks are delivered in.
+    func testTheCurrentPartIsTheRecordersNotTheLastCallbacks() async throws {
+        let (rec, _, _) = try await liveStarted()
+        var delivered: [String] = []
+        rec.onSystemPartChange = { delivered.append($0) }
+        let r = await rec.restartSystemCapture("no audio")
+        XCTAssertTrue(r.restarted)
+        XCTAssertEqual(rec.currentSystemPartFile, r.file)
+        XCTAssertEqual(rec.currentSystemPartFile?.lastPathComponent, "system.part2.wav")
+        rec.cleanup()
+    }
+}

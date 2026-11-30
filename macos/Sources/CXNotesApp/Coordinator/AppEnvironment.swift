@@ -223,19 +223,18 @@ public final class MainScheduler: AppScheduler {
 
 // MARK: - Recorder adapters
 
-/// `DualTrackRecorder` as a `RecorderHandle`. Tracks the CURRENT system part
-/// file from `onSystemPartChange`, because the recorder's part list is not
-/// public and the probe must read the file being written right now.
+/// `DualTrackRecorder` as a `RecorderHandle`. The CURRENT system part comes
+/// from the recorder itself (`currentSystemPartFile`), so the probe and the
+/// monitor read the file being written right now whatever order the
+/// part-change callbacks arrive in.
 final class DualRecorderAdapter: RecorderHandle {
     let recorder: DualTrackRecorder
     private let lock = NSLock()
-    private var currentSystem: String?
 
     init(_ recorder: DualTrackRecorder) {
         self.recorder = recorder
         recorder.onSystemPartChange = { [weak self] file in
             guard let self else { return }
-            self.lock.lock(); self.currentSystem = file; self.lock.unlock()
             self.onSystemPartChange?(file)
         }
         recorder.onAudioSystemHang = { [weak self] info in self?.onAudioSystemHang?(AudioHang(evidence: info.evidence)) }
@@ -244,22 +243,19 @@ final class DualRecorderAdapter: RecorderHandle {
     var isDual: Bool { true }
     var isRecording: Bool { recorder.isRecording }
     var sessionDir: String? { recorder.sessionDir }
-    var systemCaptureFile: String? {
-        lock.lock(); defer { lock.unlock() }
-        return currentSystem ?? recorder.systemFile
-    }
+    /// The recorder's own current part — never the last callback to arrive,
+    /// which a delayed older callback could set back (sixth review, item 5).
+    var systemCaptureFile: String? { recorder.currentSystemPartFile }
     var micFile: String? { recorder.micFile }
     var startTime: Double? { recorder.startTime }
     var onSystemPartChange: ((String) -> Void)?
     var onAudioSystemHang: ((AudioHang) -> Void)?
 
     func start(warning: @escaping (String) -> Void) async throws -> RecorderStartInfo {
-        resetCurrentSystem()
         let r = try await recorder.start(warningCallback: warning)
         return RecorderStartInfo(sessionDir: r.sessionDir)
     }
 
-    private func resetCurrentSystem() { lock.lock(); currentSystem = nil; lock.unlock() }
 
     func stop() async throws -> RecorderStopInfo {
         let r = try await recorder.stop()
