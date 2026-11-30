@@ -33,6 +33,13 @@ const APP_SUPPORT_DIR_NAME = 'CXNotes';
 const INSTALLED_HELPER_PATH =
   '/Applications/CXNotes.app/Contents/Resources/calendar-helper';
 
+// The native (Swift) app folded calendar-helper into its own executable: the
+// same subcommands, JSON and exit codes are reached as
+// `CXNotes --calendar-helper <subcommand>`. One signed binary, so the MCP
+// server rides the APP's Calendar grant directly (gotchas #7/#8).
+const INSTALLED_APP_EXECUTABLE = '/Applications/CXNotes.app/Contents/MacOS/CXNotes';
+const CALENDAR_HELPER_FLAG = '--calendar-helper';
+
 /**
  * `~/Library/Application Support/CXNotes` — the app-support root. Frozen.
  */
@@ -104,9 +111,38 @@ function resolveCalendarHelperPath({ resourcesPath = null, repoRoot = null, pref
   return path.join(root, 'native', 'calendar-helper', '.build', 'release', 'calendar-helper');
 }
 
+/**
+ * Resolve how to invoke the calendar helper: a command plus argument prefix.
+ *
+ * Order (MCP case, `preferInstalled`): the installed NATIVE app's executable
+ * with `--calendar-helper` (a native bundle has no Resources/calendar-helper)
+ * → the installed Electron app's signed helper → a dev build of the native app
+ * (`macos/.build/{release,debug}/CXNotes`) → the legacy dev helper.
+ *
+ * @returns {{command: string, prefixArgs: string[]}}
+ */
+function resolveCalendarHelper({ repoRoot = null, preferInstalled = true, existsSync = fs.existsSync } = {}) {
+  const exists = (p) => { try { return existsSync(p); } catch { return false; } };
+  if (preferInstalled) {
+    if (exists(INSTALLED_APP_EXECUTABLE) && !exists(INSTALLED_HELPER_PATH)) {
+      return { command: INSTALLED_APP_EXECUTABLE, prefixArgs: [CALENDAR_HELPER_FLAG] };
+    }
+    if (exists(INSTALLED_HELPER_PATH)) return { command: INSTALLED_HELPER_PATH, prefixArgs: [] };
+  }
+  const root = repoRoot || path.resolve(__dirname, '..');
+  for (const config of ['release', 'debug']) {
+    const nativeDev = path.join(root, 'macos', '.build', config, 'CXNotes');
+    if (exists(nativeDev)) return { command: nativeDev, prefixArgs: [CALENDAR_HELPER_FLAG] };
+  }
+  return { command: resolveCalendarHelperPath({ repoRoot: root }), prefixArgs: [] };
+}
+
 module.exports = {
   APP_SUPPORT_DIR_NAME,
   INSTALLED_HELPER_PATH,
+  INSTALLED_APP_EXECUTABLE,
+  CALENDAR_HELPER_FLAG,
+  resolveCalendarHelper,
   getAppSupportRoot,
   getHandoffRoot,
   getPreparedDir,

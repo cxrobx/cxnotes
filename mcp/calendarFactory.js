@@ -16,7 +16,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { MacOSCalendarSource } = require('../services/calendarSources');
-const { resolveCalendarHelperPath } = require('../shared/paths');
+const { resolveCalendarHelper } = require('../shared/paths');
 
 function helperExists(helperPath) {
   try {
@@ -38,18 +38,18 @@ let signalsWired = false;
  * @throws {Error} code 'HELPER_MISSING' when the helper binary is absent
  */
 function createCalendarSource({ repoRoot = null, wireSignals = true } = {}) {
-  const helperPath = resolveCalendarHelperPath({
+  const { command: helperPath, prefixArgs } = resolveCalendarHelper({
     repoRoot: repoRoot || path.resolve(__dirname, '..'),
     preferInstalled: true,
   });
 
   if (!helperExists(helperPath)) {
     const err = new Error(
-      `calendar-helper not found at ${helperPath}. Build it with: npm run build:calendar`
+      `calendar-helper not found at ${helperPath}. Install the CXNotes app (scripts/build-and-install.sh).`
     );
     err.code = 'HELPER_MISSING';
     err.helperPath = helperPath;
-    err.fix = 'npm run build:calendar';
+    err.fix = 'scripts/build-and-install.sh';
     throw err;
   }
 
@@ -76,8 +76,10 @@ function createCalendarSource({ repoRoot = null, wireSignals = true } = {}) {
     process.once('SIGTERM', () => { killAll(); process.exit(0); });
   }
 
-  const source = new MacOSCalendarSource({ helperPath, spawn, registerProcess });
-  return { source, helperPath, killAll };
+  // The native app takes the helper's subcommands behind `--calendar-helper`.
+  const spawnHelper = (cmd, args, opts) => spawn(cmd, [...prefixArgs, ...args], opts);
+  const source = new MacOSCalendarSource({ helperPath, spawn: spawnHelper, registerProcess });
+  return { source, helperPath, prefixArgs, killAll };
 }
 
 module.exports = { createCalendarSource, helperExists };
