@@ -1,0 +1,337 @@
+import Foundation
+import CXNotesKit
+import CXNotesRecording
+import CXNotesFiling
+
+extension Coordinator {
+    // MARK: Level monitor
+
+    /// Start polling WAV files for audio levels, feeding the tray, the panel,
+    /// the silence watcher and the signal watcher.
+    func startLevelMonitor(isDual: Bool) {
+        stopLevelMonitor()
+
+        // The prolonged-silence watcher owns no timers; the poll drives it.
+        if store.bool("silenceAutoStopEnabled") {
+            armSilenceWatcher(isDual: isDual, minutes: SettingsSchema.clampSilenceMinutes(store.get("silenceAutoStopMinutes")))
+        }
+
+        // Per-track growth state, reset per session (and per TRACK whenever a
+        // track is repointed — see `retargetSystemTrack`).
+        trackGrowth = [:]
+
+        // Is the audio actually audio? Every other check measures growth, and a
+        // zero-filled WAV grows exactly like speech (gotcha #16). Only dual-track
+        // has a second track to corroborate with (see SignalWatcher).
+        systemSignalDead = false
+        deadSignalVerdicts = 0
+        captureVerification = nil
+        levelHistory = [:]
+        signalWatcher = SignalWatcher(mode: isDual ? .dual : .system, onDead: { [weak self] verdict in
+            Task { @MainActor in self?.handleDeadSystemSignal(reason: verdict.reason, elapsedMs: verdict.elapsedMs) }
+        })
+
+        let monitor = env.makeLevelMonitor { [weak self] levels, peaks in
+            DispatchQueue.main.async { self?.handleLevels(levels, peaks) }
+        }
+        levelMonitor = monitor
+        if isDual, let dual = dualRecorder {
+            if let f = dual.systemCaptureFile { monitor.addTrack("system", f) }
+            if let f = dual.micFile { monitor.addTrack("mic", f) }
+        } else if let single = recorder, let f = single.systemCaptureFile {
+            monitor.addTrack("system", f)
+        }
+        monitor.start()
+    }
+
+    func armSilenceWatcher(isDual: Bool, minutes: Int) {
+        silenceWatcher = SilenceWatcher(
+            requiredSilenceMs: Double(minutes) * 60000, mode: isDual ? .dual : .system,
+            onTrigger: { [weak self] in
+                // The watcher fires from inside `handleLevels`, already on main.
+                MainActor.assumeIsolated { self?.showSilencePrompt() }
+            },
+            onResume: { [weak self] in
+                MainActor.assumeIsolated { self?.closeSilencePrompt(cancelTimer: true, resetWatcher: true) }
+            })
+    }
+
+    /// One level-monitor poll (the JS LevelMonitor callback body).
+    public func handleLevels(_ levels: [String: Double], _ peaks: [String: Int?]) {
+        guard levelMonitor != nil else { return }
+        latestLevels = levels
+        for (track, level) in levels {
+            var h = levelHistory[track] ?? []
+            h.append(level)
+            if h.count > Self.levelHistoryLength { h.removeFirst(h.count - Self.levelHistoryLength) }
+            levelHistory[track] = h
+        }
+
+        signalWatcher?.update(system: peaks["system"] ?? nil, mic: peaks["mic"] ?? nil)
+        emit("recording:levels", .object(levels.mapValues { .number($0) }))
+
+        if let active = liveRecorder, isRecordingActive() { updateTrayTitle(durationMs: active.durationMs()) }
+
+        // Per-track health is computed every poll for the silence watcher, and
+        // the panel reads the same map so a stalled capture is visible WHILE it
+        // happens (gotchas #5/#6). Computed even with the watcher disabled.
+        if let monitor = levelMonitor {
+            latestTrackHealth = computeTrackHealth(tracks: monitor.trackPaths, trackGrowth: &trackGrowth,
+                                                   now: scheduler.nowMs(), stallMs: SilenceDefaults.stallTimeoutMs,
+                                                   readSize: { FS.size($0) })
+            // A single stalled track no longer poisons the decision — silence
+            // is judged over the live tracks only (invariant #10).
+            silenceWatcher?.update(levels: levels, trackHealth: latestTrackHealth)
+        }
+        pushPanelState(throttle: true)
+    }
+
+    func stopLevelMonitor() {
+        levelMonitor?.stop()
+        levelMonitor = nil
+        ui.setTrayTitle("")
+        latestTrackHealth = [:]
+        trackGrowth = [:]
+        signalWatcher = nil
+        systemSignalDead = false
+        deadSignalVerdicts = 0
+        captureVerification = nil
+        // A stop from ANY trigger tears down an open silence prompt + timer.
+        closeSilencePrompt(cancelTimer: true, resetWatcher: false)
+        silenceWatcher = nil
+    }
+
+    /// Follow the system track onto the new file a restart just created
+    /// (invariant #22). All three pieces of per-track state move together:
+    ///   - the level monitor would still read the DEAD file;
+    ///   - `trackGrowth` still holds the old size, and the replacement starts at
+    ///     a 44-byte header — a healthy capture would read `unknown`, then
+    ///     `ended` after 120 s;
+    ///   - the signal watcher still carries the dead capture's silence and would
+    ///     fire again within two polls, burning the restart budget.
+    /// Shared by both restart triggers so the two cannot drift.
+    public func retargetSystemTrack(_ file: String) {
+        levelMonitor?.retargetTrack("system", file)
+        trackGrowth.removeValue(forKey: "system")
+        latestTrackHealth.removeValue(forKey: "system")
+        signalWatcher?.rearm(requiredDeadMs: SignalWatcher.defaultEscalationMs)
+        systemSignalDead = false
+        pushPanelState()
+    }
+
+    // MARK: Capture verification (invariant #23)
+
+    /// The file the system capture is writing RIGHT NOW.
+    func activeSystemCaptureFile() -> String? {
+        guard isRecordingActive() else { return nil }
+        return liveRecorder?.systemCaptureFile
+    }
+
+    /// Wait until the capture is actually writing frames. Growth is the right
+    /// signal here, even though growth is exactly what gotcha #16 condemns:
+    /// "is this audio?" cannot be answered by growth, but "has the stream
+    /// started?" can — and a zero-filled stream that HAS started is precisely
+    /// what we want to probe.
+    func waitForCaptureStream(_ filePath: String, timeoutMs: Double = Coordinator.captureStreamWaitMs,
+                              pollMs: Double = Coordinator.captureStreamPollMs) async -> Bool {
+        let deadline = scheduler.nowMs() + timeoutMs
+        while true {
+            guard isRecordingActive() else { return false }
+            if (FS.size(filePath) ?? 0) > 44 { return true }
+            if scheduler.nowMs() >= deadline { return false }
+            await scheduler.sleep(ms: pollMs)
+        }
+    }
+
+    /// Play the signature into the live capture and return the verdict.
+    /// Serialised: a probe makes an audible sound in somebody's meeting, and
+    /// two overlapping ones could mask each other into a false "dead".
+    func probeSystemCapture(amplitude: Double = CaptureProbe.probeAmplitude) async -> CaptureVerdict? {
+        guard let file = activeSystemCaptureFile(), !probeInFlight, isRecordingActive() else { return nil }
+        probeInFlight = true
+        defer { probeInFlight = false }
+        // A probe that cannot run never takes a recording with it: nil means no
+        // verdict, which leaves the passive watcher exactly as it was.
+        return await env.verifyCapture(file, amplitude)
+    }
+
+    /// Verify the capture immediately after a recording starts — in BOTH
+    /// modes. Every system-audio loss on record was dead from the first second
+    /// and discoverable in about two seconds by playing a sound and listening
+    /// for it. A probe needs no corroboration (we make the sound), which closes
+    /// single-track's coverage gap for the one question that matters most.
+    public func verifyCaptureAtStart() async {
+        guard let file = activeSystemCaptureFile() else { return }
+        captureVerification = CaptureVerdict(verdict: "probing")
+        pushPanelState()
+
+        let streaming = await waitForCaptureStream(file)
+        guard isRecordingActive() else { return }
+        if !streaming {
+            // No frames at all is `watchSckStartup`'s failure, with its own
+            // message; saying nothing here keeps one problem to one message.
+            captureVerification = CaptureVerdict(verdict: "inconclusive", confidence: "stream-never-started")
+            pushPanelState()
+            return
+        }
+
+        guard var result = await probeSystemCapture(), isRecordingActive() else { return }
+
+        // One confirming probe before we are willing to say "dead": a wrong,
+        // alarming dialog in the first seconds of a real meeting teaches the
+        // user to distrust every later warning, including the true ones.
+        if result.verdict == "dead" {
+            warn("First probe found nothing — confirming before raising the alarm.")
+            let confirmation = await probeSystemCapture()
+            guard isRecordingActive() else { return }
+            if let c = confirmation, c.verdict != "dead" {
+                log("Confirming probe disagreed (\(c.verdict)) — treating the capture as healthy.")
+                result = c
+            }
+        }
+
+        captureVerification = result
+        switch result.verdict {
+        case "alive":
+            log("Capture verified at start (\(result.confidence ?? ""), peak \(result.peak.map(String.init) ?? "?")).")
+            pushPanelState()
+            return
+        case "inconclusive":
+            warn("Capture verification inconclusive: \(result.reason ?? "")")
+            pushPanelState()
+            return
+        default:
+            break
+        }
+
+        // Proven dead, twice, seconds in, with the meeting still ahead.
+        error("SYSTEM CAPTURE DEAD AT START: \(result.reason ?? "")")
+        systemSignalDead = true
+        deadSignalVerdicts += 1
+        dualRecorder.map { if $0.isRecording { $0.markSystemSilent() } }
+        if let active = liveRecorder { updateTrayTitle(durationMs: active.durationMs()) }
+        pushPanelState()
+
+        showNotification("System audio is NOT being recorded",
+                         "A test tone was played and nothing was captured. Only your microphone is being recorded.",
+                         isError: true)
+        Task { @MainActor [weak self] in await self?.showDeadCaptureDialog(result) }
+    }
+
+    /// The one interruption this feature is allowed to make. Deliberately NOT
+    /// a retry prompt: the causes ever observed are system-level and survive
+    /// restarting our own capture, and the one incident ever resolved was
+    /// resolved by restarting Core Audio (gotcha #5, Cause B). It does not stop
+    /// the recording either — half a conversation recorded knowingly beats none
+    /// recorded helpfully.
+    func showDeadCaptureDialog(_ result: CaptureVerdict) async {
+        let detail = "CXNotes played a test tone through your speakers and ScreenCaptureKit recorded "
+            + "digital silence, so the other side of this meeting is not being captured.\n\n"
+            + "This is almost always Core Audio being wedged. The fix that has worked before, "
+            + "in Terminal:\n\n    sudo killall coreaudiod\n\n"
+            + "Audio will glitch for a second and every app carries on. Then stop and restart "
+            + "this recording.\n\n"
+            + "If that does not help, check System Settings > Privacy & Security > Screen "
+            + "Recording, and that your output device is working.\n\n(\(result.reason ?? ""))"
+        let response = await ui.alert(AlertSpec(style: .error, title: "System audio is not being captured",
+                                                message: "Only your microphone is being recorded.", detail: detail,
+                                                buttons: ["Keep Recording Anyway", "Stop Recording"]))
+        if response == 1 { _ = await stopRecording("capture-check-dialog") }
+    }
+
+    /// A SignalWatcher verdict is a SUSPICION reached by inference. Before
+    /// spending a restart or the user's attention on it, ask the capture.
+    public func handleDeadSystemSignal(reason: String, elapsedMs: Double) {
+        warn("Suspected dead system capture: \(reason) (after \(Int((elapsedMs / 1000).rounded()))s) — probing to confirm.")
+        Task { @MainActor [weak self] in await self?.confirmDeadSystemSignal() }
+    }
+
+    /// Turn a suspicion into a fact, then act on it:
+    ///   - the probe comes back → healthy; the silence was innocent. Dismissed.
+    ///   - it does not, into a silent capture → proof; warn loudly on the FIRST
+    ///     verdict rather than waiting out a second window.
+    ///   - no usable verdict → the old behaviour: quiet first, loud on the
+    ///     second. Losing the probe must never leave us worse off.
+    public func confirmDeadSystemSignal() async {
+        let result = await probeSystemCapture(amplitude: CaptureProbe.probeAmplitudeLive)
+        captureVerification = result ?? captureVerification
+
+        if let r = result, r.verdict == "alive" {
+            log("Probe cleared the suspicion (\(r.confidence ?? "")) — capture is healthy.")
+            systemSignalDead = false
+            signalWatcher?.rearm(requiredDeadMs: SignalWatcher.defaultEscalationMs)
+            pushPanelState()
+            return
+        }
+
+        let proven = result?.verdict == "dead"
+        systemSignalDead = true
+        deadSignalVerdicts += 1
+        warn(proven ? "Probe CONFIRMED the system capture is recording nothing."
+                    : "Probe reached no verdict — falling back to the inferred one.")
+        if let d = dualRecorder, d.isRecording { d.markSystemSilent() }
+
+        // Proof earns an immediate interruption; inference still has to earn it.
+        if proven || deadSignalVerdicts > 1 {
+            showNotification("No system audio",
+                             proven ? "A test tone was played and nothing was captured. Only your microphone is recording."
+                                    : "The other side of this meeting is still not being recorded. Your microphone is fine.",
+                             isError: true)
+        }
+        if let d = dualRecorder, d.isRecording { updateTrayTitle(durationMs: d.durationMs()) }
+        pushPanelState()
+
+        guard let dual = dualRecorder, dual.isRecording else { return }
+        // The same capture method, in place — never a fallback (invariant #1).
+        let restart = await dual.restartSystemCapture("no audio since the recording began", warning: { cxlog.warn($0) })
+        if restart.restarted, let file = restart.file { retargetSystemTrack(file) }
+    }
+
+    // MARK: Silence prompt (invariant #10)
+
+    /// "No audio detected — still recording?" Fired by the SilenceWatcher.
+    /// Starts the AUTHORITATIVE grace timer; the prompt's countdown is cosmetic.
+    func showSilencePrompt() {
+        guard isRecordingActive() else { return }
+        guard !ui.isSilencePromptOpen else { return } // never stack prompts
+        let minutes = SettingsSchema.clampSilenceMinutes(store.get("silenceAutoStopMinutes"))
+        warn("[Silence] no audio for \(minutes) min — prompt shown; auto-stop in \(Int(Self.silenceGraceMs / 1000))s unless answered")
+        ui.showSilencePrompt(minutes: minutes, graceSeconds: Int(Self.silenceGraceMs / 1000))
+        silenceGraceTimer?.cancel()
+        // The stopRecording() in-flight guard covers the race with a click.
+        silenceGraceTimer = scheduler.after(ms: Self.silenceGraceMs) { [weak self] in
+            guard let self else { return }
+            self.silenceGraceTimer = nil
+            self.warn("[Silence] no answer to the silence prompt in \(Int(Self.silenceGraceMs / 1000))s — auto-stopping")
+            Task { @MainActor in _ = await self.stopRecording("silence-auto-stop") }
+        }
+        pushPanelState()
+    }
+
+    /// The single dismissal path for the silence prompt.
+    func closeSilencePrompt(cancelTimer: Bool = false, resetWatcher: Bool = false) {
+        if cancelTimer {
+            silenceGraceTimer?.cancel()
+            silenceGraceTimer = nil
+        }
+        if ui.isSilencePromptOpen {
+            ui.closeSilencePrompt()
+            // Closing the window clears the timer in the JS 'closed' handler.
+            silenceGraceTimer?.cancel()
+            silenceGraceTimer = nil
+        }
+        if resetWatcher { silenceWatcher?.reset() }
+    }
+
+    /// `silence:keepRecording` — ✕ and "Keep recording" share this.
+    public func silenceKeepRecording() {
+        log("[Silence] user chose to keep recording")
+        closeSilencePrompt(cancelTimer: true, resetWatcher: true)
+    }
+
+    /// `silence:stopNow` — cancel the timer first so it cannot race the stop.
+    public func silenceStopNow() async {
+        closeSilencePrompt(cancelTimer: true)
+        _ = await stopRecording("silence-prompt-stop-now")
+    }
+}
