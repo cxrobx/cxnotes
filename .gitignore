@@ -72,3 +72,9 @@ docs/private/
 
 # Playwright MCP scratch output (screenshots, snapshots, console logs)
 .playwright-mcp/
+
+# Native Swift app build output
+macos/.build/
+macos/.build-*/
+macos/.swiftpm/
+macos/dist/

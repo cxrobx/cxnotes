@@ -1,0 +1,2 @@
+import CXNotesApp
+CXNotesMain.run()
