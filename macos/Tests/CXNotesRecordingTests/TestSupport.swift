@@ -43,7 +43,8 @@ func soxOrSkip() throws -> String {
 
 /// A helper handle the test drives: emit lines, exit with a code, and see
 /// which signals the code under test sent.
-final class FakeHelperHandle: HelperHandle, @unchecked Sendable {
+final class FakeHelperHandle: HelperHandle, ProcessIdentified, @unchecked Sendable {
+    var pid: Int32 = 0
     let kind: CaptureHelperKind
     let arguments: [String]
     let io: HelperIO
@@ -57,8 +58,8 @@ final class FakeHelperHandle: HelperHandle, @unchecked Sendable {
     /// Runs on terminate, before the exit — e.g. finalise the WAV file.
     var onTerminate: (() -> Void)?
 
-    init(kind: CaptureHelperKind, arguments: [String], io: HelperIO) {
-        self.kind = kind; self.arguments = arguments; self.io = io
+    init(kind: CaptureHelperKind = .sckAudio, arguments: [String] = [], io: HelperIO = HelperIO(), pid: Int32 = 0) {
+        self.kind = kind; self.arguments = arguments; self.io = io; self.pid = pid
     }
 
     var signals: [String] { lock.lock(); defer { lock.unlock() }; return _signals }
