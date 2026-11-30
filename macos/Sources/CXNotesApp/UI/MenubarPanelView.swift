@@ -1,5 +1,6 @@
 import SwiftUI
 import CXNotesKit
+import CXNotesFiling
 
 /// Actions the panel can ask for. Each maps onto one of the coordinator's
 /// existing guarded paths (invariant #15) — the panel invents nothing.

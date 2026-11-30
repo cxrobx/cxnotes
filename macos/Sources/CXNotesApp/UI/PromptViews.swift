@@ -1,5 +1,6 @@
 import SwiftUI
 import CXNotesKit
+import CXNotesFiling
 
 // The four floating prompts. Each is a pure view over a small context value
 // plus action closures; the coordinator owns timers, state and every effect.

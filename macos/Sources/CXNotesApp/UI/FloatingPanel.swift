@@ -1,28 +1,15 @@
 import AppKit
 import SwiftUI
+import CXNotesKit
+import CXNotesFiling
 
-/// The glass recipe (invariant #18), natively.
-///
-/// Electron needed three halves to agree: a window material, a document that
-/// paints nothing, and a tint per pane derived from one dial. Natively the
-/// material IS the `NSVisualEffectView`, and SwiftUI panes paint a tint at an
-/// alpha from `Glass.alphas(transparency:)` — so "no pane paints on another
-/// pane" still holds: the hosting view is clear and only leaf panes fill.
-public struct GlassAlphas: Equatable, Sendable {
-    public var chrome: Double
-    public var pane: Double
-    public var card: Double
-
-    /// Port of `transparencyToAlphas()` in `services/glass.js` (same floors
-    /// and boost), which guarantees `chrome <= pane <= card` at every dial.
-    public static let transparencyDefault = 0.38
-    static let paneFloor = 0.3, chromeFloor = 0.12, chromeBoost = 1.9
-
+/// The glass recipe (invariant #18), natively: the material is the
+/// `NSVisualEffectView`; leaf panes paint a tint at an alpha from
+/// `Glass.transparencyToAlphas` (CXNotesFiling, the port of glass.js), so the
+/// hosting view stays clear and no pane paints on another pane.
+extension GlassAlphas {
     public static func from(transparency raw: Double?) -> GlassAlphas {
-        let t = (raw?.isFinite == true) ? min(1, max(0, raw!)) : transparencyDefault
-        let pane = 1 - t * (1 - paneFloor)
-        let chromeT = min(1, t * chromeBoost)
-        return GlassAlphas(chrome: 1 - chromeT * (1 - chromeFloor), pane: pane, card: pane + (1 - pane) * 0.5)
+        Glass.transparencyToAlphas(raw.map(JSONValue.number) ?? .null)
     }
 }
 

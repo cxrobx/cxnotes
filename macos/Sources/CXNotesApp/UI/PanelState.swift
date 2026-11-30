@@ -1,5 +1,6 @@
 import Foundation
 import CXNotesKit
+import CXNotesFiling
 
 /// The menu-bar panel's entire data contract — the Swift twin of
 /// `buildPanelState()` in main.js. The panel is a VIEW (invariant #15): it
