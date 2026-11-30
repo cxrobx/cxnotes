@@ -48,7 +48,8 @@ let package = Package(
         .testTarget(name: "CXNotesKitTests", dependencies: ["CXNotesKit"], path: "Tests/CXNotesKitTests"),
         .testTarget(name: "CXNotesCaptureTests", dependencies: ["CXNotesCapture"], path: "Tests/CXNotesCaptureTests"),
         .testTarget(name: "CXNotesRecordingTests", dependencies: ["CXNotesRecording"], path: "Tests/CXNotesRecordingTests"),
-        .testTarget(name: "CXNotesProcessingTests", dependencies: ["CXNotesProcessing"], path: "Tests/CXNotesProcessingTests"),
+        .testTarget(name: "CXNotesProcessingTests", dependencies: ["CXNotesProcessing"], path: "Tests/CXNotesProcessingTests",
+                    exclude: ["Fixtures"]),
         .testTarget(name: "CXNotesFilingTests", dependencies: ["CXNotesFiling"], path: "Tests/CXNotesFilingTests"),
         .testTarget(name: "CXNotesAppTests", dependencies: ["CXNotesApp"], path: "Tests/CXNotesAppTests"),
     ]

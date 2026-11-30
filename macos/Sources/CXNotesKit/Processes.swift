@@ -179,9 +179,18 @@ public final class ManagedProcess: Drainable, @unchecked Sendable {
         registry?.register(self)
     }
 
-    public func write(_ data: Data) {
-        stdinPipe?.fileHandleForWriting.write(data)
+    /// Write to the child's stdin. Uses the throwing API and ignores SIGPIPE:
+    /// a child that exits before reading its input (a CLI refusing on startup)
+    /// must cost an error, not crash the app with EPIPE/SIGPIPE.
+    @discardableResult
+    public func write(_ data: Data) -> Bool {
+        guard let handle = stdinPipe?.fileHandleForWriting else { return false }
+        ManagedProcess.ignoreSigpipe()
+        do { try handle.write(contentsOf: data); return true } catch { return false }
     }
+
+    private static let sigpipeOnce: Void = { _ = Darwin.signal(SIGPIPE, SIG_IGN) }()
+    static func ignoreSigpipe() { _ = sigpipeOnce }
 
     public func closeStdin() {
         try? stdinPipe?.fileHandleForWriting.close()
@@ -313,8 +322,12 @@ public enum ProcessRunner {
                                    currentDirectory: currentDirectory, withStdin: input != nil, captureOutput: true)
         try child.launch(registry: registry)
         if let input {
-            child.write(input)
-            child.closeStdin()
+            // Off the caller's thread: a large prompt fills the pipe buffer and
+            // would block until the child reads it.
+            DispatchQueue.global().async {
+                child.write(input)
+                child.closeStdin()
+            }
         }
         var timedOut = false
         if let timeout {

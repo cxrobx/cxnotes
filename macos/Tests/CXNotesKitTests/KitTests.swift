@@ -167,3 +167,14 @@ final class WAVTests: XCTestCase {
         XCTAssertEqual(PCM.peak(Data(data), bitsPerSample: 16), 32767)
     }
 }
+
+final class StdinTests: XCTestCase {
+    /// A child that exits without reading its stdin must not crash us (EPIPE).
+    func testChildThatIgnoresStdinDoesNotCrash() async throws {
+        let big = Data(repeating: 0x41, count: 1_000_000)
+        let r = try await ProcessRunner.run("/usr/bin/true", [], input: big, timeout: 5)
+        XCTAssertEqual(r.exitCode, 0)
+        let echoed = try await ProcessRunner.run("/bin/cat", [], input: Data("hello".utf8), timeout: 5)
+        XCTAssertEqual(echoed.stdout, "hello")
+    }
+}
