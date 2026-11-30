@@ -155,7 +155,12 @@ public final class Recorder: @unchecked Sendable {
         defer { sync { starting = false } }
 
         let recordingsDir = join(outputDir, "recordings")
-        FS.mkdirp(recordingsDir)
+        // Fail loudly rather than start a capture with nowhere to write.
+        do {
+            try FileManager.default.createDirectory(atPath: recordingsDir, withIntermediateDirectories: true)
+        } catch {
+            throw CXNotesError("Could not create the recordings folder \(recordingsDir): \(error.localizedDescription)")
+        }
         let file = join(recordingsDir, "\(RecorderCore.sessionTimestamp())_recording.wav")
         let method = try await RecorderCore.resolveSystemCaptureMethod(helpers: helpers)
 
@@ -340,6 +345,12 @@ public final class DualTrackRecorder: @unchecked Sendable {
     /// can tell our restart apart from the capture dying on us.
     var restartingSystem = false
     var stopping = false
+    /// An unexpected system-capture exit that arrived while `start()` was
+    /// still running (the in-process helper can report exit 4 before
+    /// `isRecording` is set). Handled the moment the recording goes live,
+    /// rather than dropped as "not recording" — the JS start never yielded
+    /// between spawn and going live, so it had no such window.
+    var pendingSystemExit: Int32?
     var stopRequestedAt: Double = 0
     var sckHealthInterval: Cancellable?
     var warningCallback: ((String) -> Void)?
@@ -392,11 +403,23 @@ public final class DualTrackRecorder: @unchecked Sendable {
         let proceed: Bool = sync {
             // A restart kills on purpose and a stop kills in the ordinary way.
             // Neither is the capture failing.
-            if restartingSystem || stopping || !isRecording { return false }
+            if restartingSystem || stopping { return false }
+            if !isRecording {
+                // Still starting: queue it for the moment the recording is live.
+                if starting && pendingSystemExit == nil {
+                    manifest["tracks"]["system"]["status"] = "failed"
+                    pendingSystemExit = code
+                }
+                return false
+            }
             manifest["tracks"]["system"]["status"] = "failed"
             return true
         }
         guard proceed else { return }
+        handleUnexpectedSystemExit(code)
+    }
+
+    func handleUnexpectedSystemExit(_ code: Int32) {
         cxlog.error("System capture exited unexpectedly: code=\(code)")
         if captureMethod == "sck" && code == CaptureHelperKind.exitPermissionDenied {
             warn("Screen Recording permission denied during recording.")
@@ -441,11 +464,20 @@ public final class DualTrackRecorder: @unchecked Sendable {
     /// the worst case is a gap in one track, never a gap in both. This is not a
     /// fallback (invariant #1): the method does not change.
     public func restartSystemCapture(_ reason: String, warningCallback: ((String) -> Void)? = nil) async -> RestartResult {
-        let verdict = canRestartSystemCapture()
+        // Check AND claim under one lock, before any await. The JS resolved the
+        // capture synchronously and claimed before yielding; here resolution is
+        // awaited, so a claim taken after it let a stream exit and a dead
+        // verdict both pass the check and start two captures (invariant #22).
+        let verdict: (allowed: Bool, reason: String?) = sync {
+            let v = canRestartSystemCapture()
+            if v.allowed { restartingSystem = true }
+            return v
+        }
         guard verdict.allowed else {
             cxlog.warn("Not restarting system capture (\(verdict.reason ?? ""))")
             return RestartResult(restarted: false, reason: verdict.reason)
         }
+        defer { sync { restartingSystem = false } }
         // Resolved BEFORE anything is killed: if the capture has gone missing
         // there is no replacement, and a silent capture still running is worth
         // more than none at all.
@@ -455,9 +487,6 @@ public final class DualTrackRecorder: @unchecked Sendable {
             cxlog.error("System capture restart refused: \(error)")
             return RestartResult(restarted: false, reason: "\(error)")
         }
-
-        sync { restartingSystem = true }
-        defer { sync { restartingSystem = false } }
         cxlog.warn("Restarting system capture: \(reason)")
 
         if let dying = sync({ systemProcess }) {
@@ -471,13 +500,10 @@ public final class DualTrackRecorder: @unchecked Sendable {
         // Ask again, now that time has passed. A stop landing inside the drain
         // window has already taken `systemProcess` into its kill list; spawning
         // here would hand it a replacement it never sees — a capture recording
-        // forever with no one to reap it, gotcha #4 exactly.
-        if !canOwnNewCapture() {
-            cxlog.warn("Abandoning system capture restart — the recording has stopped")
-            return RestartResult(restarted: false, reason: "the recording stopped mid-restart")
-        }
-
-        let nextFile: String = sync {
+        // forever with no one to reap it, gotcha #4 exactly. The recheck, the
+        // close-out and the part reservation are one critical section.
+        let nextFile: String? = sync {
+            guard canOwnNewCapture() else { return nil }
             // Close out the part that just ended: a force-killed capture leaves
             // a zeroed header that reads as empty.
             if var finished = systemParts.last {
@@ -486,11 +512,21 @@ public final class DualTrackRecorder: @unchecked Sendable {
                 finished.bytes = FS.size(finished.file) ?? 0
                 systemParts[systemParts.count - 1] = finished
             }
+            // Only the restart holding the claim appends parts, so this index
+            // is reserved for it.
             return systemPartPath(systemParts.count)
+        }
+        guard let nextFile else {
+            cxlog.warn("Abandoning system capture restart — the recording has stopped")
+            return RestartResult(restarted: false, reason: "the recording stopped mid-restart")
         }
         do {
             let (h, flag) = try spawnSystemCapture(nextFile)
-            sync {
+            // Publication re-checks ownership in the SAME critical section a
+            // stop takes its kill list in: either the stop sees this handle, or
+            // this sees the stop and reaps the replacement itself (gotcha #4).
+            let published: Bool = sync {
+                guard canOwnNewCapture() else { return false }
                 systemProcess = h
                 systemCapturing = flag
                 systemParts.append(StitchPart(file: nextFile, bytes: 0, stoppedAt: nil, spawnedAt: clock.now()))
@@ -498,6 +534,12 @@ public final class DualTrackRecorder: @unchecked Sendable {
                 lastSystemRestartAt = clock.now()
                 manifest["tracks"]["system"]["status"] = "recording"
                 manifest["tracks"]["system"]["restarts"] = .number(Double(systemRestartCount))
+                return true
+            }
+            guard published else {
+                cxlog.warn("Abandoning system capture restart — the recording stopped while the replacement started")
+                await stopWithTimeout(h, "replacement system")
+                return RestartResult(restarted: false, reason: "the recording stopped mid-restart")
             }
             cxlog.info("System capture restarted onto \(nextFile.lastPathComponent)")
             onSystemPartChange?(nextFile)
@@ -532,10 +574,15 @@ public final class DualTrackRecorder: @unchecked Sendable {
         ]
     }
 
-    func writeManifest() {
+    /// False if the manifest could not be written. At start that refuses the
+    /// recording (invariant #2: the manifest drives everything downstream).
+    @discardableResult
+    func writeManifest() -> Bool {
         let (dir, m) = sync { (sessionDir, manifest) }
-        guard let dir else { return }
-        JSONFile.write(m, to: join(dir, "manifest.json"))
+        guard let dir else { return false }
+        let ok = JSONFile.write(m, to: join(dir, "manifest.json"))
+        if !ok { cxlog.error("Could not write \(join(dir, "manifest.json"))") }
+        return ok
     }
 
     /// Start dual-track recording.
@@ -557,7 +604,15 @@ public final class DualTrackRecorder: @unchecked Sendable {
         let recordingsDir = join(outputDir, "recordings")
         let timestamp = RecorderCore.sessionTimestamp(Date(timeIntervalSince1970: clock.now() / 1000))
         let dir = join(recordingsDir, "\(timestamp)_session")
-        FS.mkdirp(dir)
+        // The session directory and its manifest must exist before any capture
+        // is spawned (as recorder.js did with mkdirSync + writeFileSync, which
+        // throw): a recording that "starts" with nowhere to write records
+        // nothing, and Stop would then report success (invariant #2).
+        do {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        } catch {
+            throw CXNotesError("Could not create the session folder \(dir): \(error.localizedDescription)")
+        }
 
         sync {
             self.warningCallback = warningCallback
@@ -568,11 +623,15 @@ public final class DualTrackRecorder: @unchecked Sendable {
             manifest = initialManifest(sessionId: timestamp, startedAt: clock.now())
             stopping = false
             restartingSystem = false
+            pendingSystemExit = nil
             systemRestartCount = 0
             lastSystemRestartAt = 0
             systemParts = [StitchPart(file: systemFile!, bytes: 0, stoppedAt: nil, spawnedAt: clock.now())]
         }
-        writeManifest()
+        guard writeManifest() else {
+            sync { sessionDir = nil; manifest = .null }
+            throw CXNotesError("Could not write the session manifest in \(dir) — check that the recordings folder is writable and the disk is not full.")
+        }
 
         // Breadcrumbs that survive a force-off (gotcha #26).
         let trace = StartupTrace(sessionDir: dir)
@@ -608,7 +667,8 @@ public final class DualTrackRecorder: @unchecked Sendable {
             onExit: { [weak self] code in
                 guard let self else { return }
                 self.sync {
-                    if self.isRecording {
+                    // An exit while still starting counts too (see pendingSystemExit).
+                    if self.isRecording || (self.starting && !self.stopping) {
                         cxlog.error("Mic sox exited unexpectedly: code=\(code)")
                         self.manifest["tracks"]["mic"]["status"] = "failed"
                     }
@@ -624,12 +684,16 @@ public final class DualTrackRecorder: @unchecked Sendable {
         }
         trace.mark("sox spawned pid=\(pidString(sync { micProcess })) device=\(micDevice)")
 
-        let started: Double = sync {
+        let (started, queuedExit): (Double, Int32?) = sync {
             isRecording = true
             startTime = clock.now()
-            return startTime!
+            defer { pendingSystemExit = nil }
+            return (startTime!, pendingSystemExit)
         }
         armStartupWatchdog(trace)
+        // The capture died before the recording was live: handle it now, as it
+        // would have been handled a moment later (restart per invariant #22).
+        if let queuedExit { handleUnexpectedSystemExit(queuedExit) }
 
         // Slides start LAST and cannot fail the recording.
         if let slideCapture {
@@ -951,6 +1015,18 @@ public final class DualTrackRecorder: @unchecked Sendable {
             cxlog.warn("  Call audio: not mixed (\(result.reason ?? "")) — system.wav left as captured")
         }
         return record
+    }
+
+    /// A confirmed dead-signal verdict (the probe, or the inferred one): the
+    /// system track is marked `silent`. Sticky (`STICKY_TRACK_STATUSES`): stop
+    /// never relabels it `complete`, and only a successful restart — whose
+    /// replacement may well be healthy — resets it to `recording` (main.js
+    /// `confirmDeadSystemSignal`, gotcha #16).
+    public func markSystemSilent() {
+        sync {
+            guard isRecording, !manifest.isNull else { return }
+            manifest["tracks"]["system"]["status"] = "silent"
+        }
     }
 
     public func getStatus() -> DualStatus? {

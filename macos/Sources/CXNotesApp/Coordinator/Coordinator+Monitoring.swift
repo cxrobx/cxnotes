@@ -162,11 +162,14 @@ extension Coordinator {
     /// single-track's coverage gap for the one question that matters most.
     public func verifyCaptureAtStart() async {
         guard let file = activeSystemCaptureFile() else { return }
+        // Every await below can outlive this recording; act only on our own.
+        let generation = recordingGeneration
+        func stillOurs() -> Bool { generation == recordingGeneration && isRecordingActive() }
         captureVerification = CaptureVerdict(verdict: "probing")
         pushPanelState()
 
         let streaming = await waitForCaptureStream(file)
-        guard isRecordingActive() else { return }
+        guard stillOurs() else { return }
         if !streaming {
             // No frames at all is `watchSckStartup`'s failure, with its own
             // message; saying nothing here keeps one problem to one message.
@@ -175,7 +178,7 @@ extension Coordinator {
             return
         }
 
-        guard var result = await probeSystemCapture(), isRecordingActive() else { return }
+        guard var result = await probeSystemCapture(), stillOurs() else { return }
 
         // One confirming probe before we are willing to say "dead": a wrong,
         // alarming dialog in the first seconds of a real meeting teaches the
@@ -183,7 +186,7 @@ extension Coordinator {
         if result.verdict == "dead" {
             warn("First probe found nothing — confirming before raising the alarm.")
             let confirmation = await probeSystemCapture()
-            guard isRecordingActive() else { return }
+            guard stillOurs() else { return }
             if let c = confirmation, c.verdict != "dead" {
                 log("Confirming probe disagreed (\(c.verdict)) — treating the capture as healthy.")
                 result = c
@@ -253,7 +256,14 @@ extension Coordinator {
     ///   - no usable verdict → the old behaviour: quiet first, loud on the
     ///     second. Losing the probe must never leave us worse off.
     public func confirmDeadSystemSignal() async {
+        // The probe takes seconds; the recording it is about may have stopped
+        // and another started by the time it answers. Act only on our own.
+        let generation = recordingGeneration
         let result = await probeSystemCapture(amplitude: CaptureProbe.probeAmplitudeLive)
+        guard generation == recordingGeneration, isRecordingActive() else {
+            warn("Discarding a capture probe verdict — the recording it was about has ended.")
+            return
+        }
         captureVerification = result ?? captureVerification
 
         if let r = result, r.verdict == "alive" {
@@ -284,7 +294,7 @@ extension Coordinator {
         guard let dual = dualRecorder, dual.isRecording else { return }
         // The same capture method, in place — never a fallback (invariant #1).
         let restart = await dual.restartSystemCapture("no audio since the recording began", warning: { cxlog.warn($0) })
-        if restart.restarted, let file = restart.file { retargetSystemTrack(file) }
+        if restart.restarted, let file = restart.file, generation == recordingGeneration { retargetSystemTrack(file) }
     }
 
     // MARK: Silence prompt (invariant #10)

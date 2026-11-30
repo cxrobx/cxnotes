@@ -251,7 +251,9 @@ final class OnceGate<T>: @unchecked Sendable {
 /// `SettingsStore` conforms; tests use `InMemorySettings`.
 public protocol SettingsAccess: AnyObject, Sendable {
     func get(_ key: String) -> JSONValue
-    func set(_ key: String, _ value: JSONValue)
+    /// False when the value did not reach storage.
+    @discardableResult
+    func set(_ key: String, _ value: JSONValue) -> Bool
 }
 
 extension SettingsStore: SettingsAccess {}
@@ -263,7 +265,8 @@ public final class InMemorySettings: SettingsAccess, @unchecked Sendable {
     private var values: [String: JSONValue]
     public init(_ values: [String: JSONValue] = [:]) { self.values = values }
     public func get(_ key: String) -> JSONValue { lock.lock(); defer { lock.unlock() }; return values[key] ?? .null }
-    public func set(_ key: String, _ value: JSONValue) { lock.lock(); values[key] = value; lock.unlock() }
+    @discardableResult
+    public func set(_ key: String, _ value: JSONValue) -> Bool { lock.lock(); values[key] = value; lock.unlock(); return true }
     public func remove(_ key: String) { lock.lock(); values.removeValue(forKey: key); lock.unlock() }
     public func has(_ key: String) -> Bool { lock.lock(); defer { lock.unlock() }; return values[key] != nil }
 }

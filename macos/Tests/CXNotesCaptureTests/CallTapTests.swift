@@ -8,6 +8,7 @@ final class FakeSegment: CallTapSegment {
     let reportedRate: Int
     var currentNominalRate: Int?
     var progress: (frames: Int, peak: Int) = (0, 0)
+    var writeError: String?
     private(set) var stoppedWith: String?
 
     init(index: Int, rate: Int) {

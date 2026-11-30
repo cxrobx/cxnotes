@@ -277,11 +277,11 @@ final class DualRecorderAdapter: RecorderHandle {
     }
 
     /// main.js wrote `manifest.tracks.system.status = 'silent'` on a dead
-    /// verdict. The Swift recorder's manifest is not writable from here, and
-    /// does not need to be: `stop()` MEASURES the file and resolves a silent
-    /// track itself (`resolveFinalTrackStatus(…, measuredSilent:)`, gotcha #16),
-    /// and processing re-measures with `measureWavPeak`. Kept as a seam.
-    func markSystemSilent() {}
+    /// verdict. Measuring the file at stop is NOT a substitute: the probe
+    /// proves the other side is missing even when the file holds sound (a
+    /// tone, the user's own speakers), so the verdict must reach the manifest
+    /// as the sticky `silent` status (gotcha #16).
+    func markSystemSilent() { recorder.markSystemSilent() }
 
     func cleanup() { recorder.cleanup() }
 }

@@ -12,14 +12,22 @@ import Foundation
 /// Patching the sizes periodically would leave stale non-zero values that the
 /// repair then refuses to touch.
 ///
+/// Every write goes through the THROWING `FileHandle` API. The legacy
+/// `write(_:)` raises an Objective-C exception on ENOSPC/EFBIG, which used to
+/// end only the helper process; in-process it would abort the whole app,
+/// system audio included. A failed write is recorded in `writeError` and the
+/// writer stops writing; the watcher closes the segment and reports it.
+///
 /// Resampling to 16 kHz happens later, in sox, at mix time. Keeping the native
 /// rate here means a wrong rate can be corrected afterwards from the measured
 /// frame count, which a file already resampled from the wrong rate cannot.
 final class CallWavWriter {
     let url: URL
     let sampleRate: Int
-    private let handle: FileHandle
+    /// `var` so a test can swap in a handle whose writes fail.
+    var handle: FileHandle
     private(set) var frames = 0
+    private(set) var writeError: Error?
     private var closed = false
 
     init(url: URL, sampleRate: Int) throws {
@@ -30,12 +38,17 @@ final class CallWavWriter {
             throw NSError(domain: "WavWriter", code: 1, userInfo: [NSLocalizedDescriptionKey: "cannot open \(url.path)"])
         }
         self.handle = handle
-        handle.write(Self.header(sampleRate: sampleRate, dataBytes: 0, placeholder: true))
+        do {
+            try handle.write(contentsOf: Self.header(sampleRate: sampleRate, dataBytes: 0, placeholder: true))
+        } catch {
+            try? handle.close()
+            throw error
+        }
     }
 
     /// Append Float32 samples in [-1, 1] as Int16.
     func append(_ samples: UnsafePointer<Float>, count: Int) {
-        guard !closed, count > 0 else { return }
+        guard !closed, writeError == nil, count > 0 else { return }
         var data = Data(count: count * 2)
         data.withUnsafeMutableBytes { raw in
             let out = raw.bindMemory(to: Int16.self)
@@ -45,17 +58,29 @@ final class CallWavWriter {
                 out[i] = Int16(clamped * 32767).littleEndian
             }
         }
-        handle.write(data)
-        frames += count
+        do {
+            try handle.write(contentsOf: data)
+            frames += count
+        } catch {
+            // Disk full or file too large: stop here. What reached the disk
+            // stays valid — `close()` still writes a header for those frames.
+            writeError = error
+        }
     }
 
     func close() {
         guard !closed else { return }
         closed = true
         let dataBytes = frames * 2
-        handle.seek(toFileOffset: 0)
-        handle.write(Self.header(sampleRate: sampleRate, dataBytes: dataBytes, placeholder: false))
-        handle.closeFile()
+        // A failure here leaves the zero-size header, which `repairWavHeader`
+        // fixes from the file size — the same as a killed capture.
+        do {
+            try handle.seek(toOffset: 0)
+            try handle.write(contentsOf: Self.header(sampleRate: sampleRate, dataBytes: dataBytes, placeholder: false))
+        } catch {
+            if writeError == nil { writeError = error }
+        }
+        try? handle.close()
     }
 
     static func header(sampleRate: Int, dataBytes: Int, placeholder: Bool) -> Data {

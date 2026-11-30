@@ -11,7 +11,8 @@ import Foundation
 /// - `has` reports only what is STORED, never a default — the distinction
 ///   invariant #17 needs ("never configured" vs "cleared on purpose").
 ///   `vaultDirectory` is deliberately absent from the defaults for that reason.
-/// - Unknown keys are preserved on write.
+/// - Unknown keys are preserved on write — including ones another writer
+///   added after launch (every write merges into the current file).
 public final class SettingsStore: @unchecked Sendable {
     public static let launchAtStartupDefault = true
     public static let transparencyDefault = 0.38
@@ -107,38 +108,65 @@ public final class SettingsStore: @unchecked Sendable {
     }
 
     // MARK: Writing
+    //
+    // config.json is shared: the user edits it, and the Node scripts and the
+    // Watch receiver read and write it. So every write is a read-modify-write
+    // of the CURRENT file under the lock, touching only the keys being set or
+    // deleted. Persisting the dictionary cached at launch erased whatever
+    // another writer had added since — `llmProviderStrict: true` among them,
+    // which is the user's privacy choice (invariant #5).
+    //
+    // A write that does not reach the disk returns false and changes nothing
+    // in memory, like electron-store's `set` (which throws): no caller may
+    // report a save that did not happen.
 
-    public func set(_ key: String, _ value: JSONValue) {
+    @discardableResult
+    public func set(_ key: String, _ value: JSONValue) -> Bool {
         set([key: value])
     }
 
-    public func set(_ values: [String: JSONValue]) {
-        lock.lock()
-        for (k, v) in values { stored[k] = v }
-        let snapshot = stored
-        lock.unlock()
-        persist(snapshot)
-        notify(Array(values.keys))
+    @discardableResult
+    public func set(_ values: [String: JSONValue]) -> Bool {
+        let ok = mutate { current in for (k, v) in values { current[k] = v } }
+        if ok { notify(Array(values.keys)) }
+        return ok
     }
 
-    public func delete(_ key: String) {
-        lock.lock()
-        stored.removeValue(forKey: key)
-        let snapshot = stored
-        lock.unlock()
-        persist(snapshot)
-        notify([key])
+    @discardableResult
+    public func delete(_ key: String) -> Bool {
+        let ok = mutate { current in current.removeValue(forKey: key) }
+        if ok { notify([key]) }
+        return ok
     }
 
     /// electron-store's `store.clear()`: forget everything stored, so every
     /// key reads its default again.
-    public func clear() {
-        lock.lock()
-        let keys = Array(stored.keys)
-        stored = [:]
-        lock.unlock()
-        persist([:])
-        notify(keys)
+    @discardableResult
+    public func clear() -> Bool {
+        var keys: [String] = []
+        let ok = mutate { current in
+            keys = Array(current.keys)
+            current = [:]
+        }
+        if ok { notify(keys) }
+        return ok
+    }
+
+    /// Apply `change` to the file as it is NOW, persist it, and only then
+    /// adopt it in memory. An existing file that cannot be parsed is not
+    /// treated as empty (that would wipe it): the in-memory copy stands in.
+    private func mutate(_ change: (inout [String: JSONValue]) -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        var current: [String: JSONValue]
+        if let fresh = JSONFile.read(path)?.objectValue {
+            current = fresh
+        } else {
+            current = FS.exists(path) ? stored : [:]
+        }
+        change(&current)
+        guard persist(current) else { return false }
+        stored = current
+        return true
     }
 
     @discardableResult
@@ -157,7 +185,7 @@ public final class SettingsStore: @unchecked Sendable {
         for h in handlers { h(keys) }
     }
 
-    private func persist(_ values: [String: JSONValue]) {
+    private func persist(_ values: [String: JSONValue]) -> Bool {
         // electron-store writes tab-indented JSON; the exact whitespace is not
         // load-bearing for any reader, so two-space pretty output is fine.
         JSONFile.write(.object(values), to: path, pretty: true, mode: 0o600)

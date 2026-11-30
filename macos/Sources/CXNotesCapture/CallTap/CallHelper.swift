@@ -134,6 +134,16 @@ final class CallWatcher {
 
     func watchSegment(on target: AudioObjectID) {
         guard let tap else { return }
+        // A segment whose file can no longer be written is closed out cleanly
+        // and reported; it is not retried until the call ends, because a full
+        // disk will refuse the next file too.
+        if let failure = tap.writeError {
+            finishSegment(reason: "write-failed")
+            failedThisCall = true
+            emit("error", ["detail": "could not write call audio: \(failure)"])
+            log("call audio segment \(tap.index) could not be written: \(failure)")
+            return
+        }
         let now = self.now()
         guard now - lastRateCheckMs >= 1000 else { return }
         lastRateCheckMs = now
@@ -299,6 +309,8 @@ enum CallHelper {
 
     static func watch(_ handle: InProcessHelperHandle, options: CallOptions, backend: CallTapBackend,
                       emit: @escaping (String, [String: Any]) -> Void, log: @escaping (String) -> Void) {
+        // Never start watching on a handle that has already been killed.
+        guard !handle.hasExited else { return }
         let queue = DispatchQueue(label: "io.cxnotes.call-audio-tap.watch")
         let watcher = CallWatcher(directory: URL(fileURLWithPath: options.directory), targetPid: options.targetPid,
                                   backend: backend, emit: emit, log: log)

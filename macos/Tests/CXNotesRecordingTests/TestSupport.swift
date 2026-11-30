@@ -133,3 +133,40 @@ final class FakeCaptureHelpers: CaptureHelpers, @unchecked Sendable {
         return runResult(kind, arguments)
     }
 }
+
+/// A gate an async fake waits on until the test opens it — how the races
+/// below hold one side of a window open without sleeps or live capture.
+final class AsyncGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var _arrivals = 0
+
+    var arrivals: Int { lock.withLock { _arrivals } }
+
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let resumeNow: Bool = lock.withLock {
+                _arrivals += 1
+                if isOpen { return true }
+                waiters.append(c)
+                return false
+            }
+            if resumeNow { c.resume() }
+        }
+    }
+
+    func open() {
+        let pending: [CheckedContinuation<Void, Never>] = lock.withLock {
+            isOpen = true
+            defer { waiters = [] }
+            return waiters
+        }
+        pending.forEach { $0.resume() }
+    }
+}
+
+/// Poll until `condition` holds (or ~2 s pass).
+func until(_ condition: () -> Bool) async {
+    for _ in 0..<1000 where !condition() { try? await Task.sleep(nanoseconds: 2_000_000) }
+}

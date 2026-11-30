@@ -52,6 +52,17 @@ public final class Coordinator {
     /// on that; the Swift recorders flip it inside an async `stop()`, so this
     /// flag reproduces the synchronous flip for `isRecordingActive()`.
     var stopFlipped = false
+    /// True from the moment a start is accepted until the recorder's awaited
+    /// `start()` returns or throws. main.js had no such window — its start
+    /// was in flight only between ticks of one synchronous section — so here a
+    /// start in flight IS a recording: a settings save must not rebuild the
+    /// recorders under it (invariant #11), and a second start is refused.
+    var startInProgress = false
+    /// Bumped at every accepted start. Anything that awaits (a probe, the
+    /// startup watchdog's evidence collection) captures it first and acts only
+    /// if it still names the current recording — a verdict about one meeting
+    /// must never mark, restart or stop the next one.
+    var recordingGeneration = 0
     var activeMarkers: [Marker] = []
     var latestTrackHealth: [String: TrackHealth] = [:]
     var trackGrowth: [String: TrackGrowth] = [:]
@@ -133,6 +144,7 @@ public final class Coordinator {
     /// Is any recording currently active?
     public func isRecordingActive() -> Bool {
         if stopFlipped { return false }
+        if startInProgress { return true }
         return (recorder?.isRecording ?? false) || (dualRecorder?.isRecording ?? false)
     }
 

@@ -109,8 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// test's `kill -TERM`). So: first call starts the drain and cancels; the
     /// drain calls `terminate` again when done, which then proceeds.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if shutdownFinished { return .terminateNow }
-        guard let coordinator else { return .terminateNow }
+        // Log writes are queued off the main thread; flush them before the
+        // process goes, so the shutdown's own lines reach the file.
+        if shutdownFinished { cxlog.flush(); return .terminateNow }
+        guard let coordinator else { cxlog.flush(); return .terminateNow }
         if !shutdownStarted {
             shutdownStarted = true
             Task { @MainActor in

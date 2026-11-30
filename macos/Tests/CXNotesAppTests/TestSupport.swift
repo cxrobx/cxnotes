@@ -123,6 +123,8 @@ final class FakeRecorder: RecorderHandle {
     var stopCalls = 0
     var restartCalls = 0
     var startError: Error?
+    /// When set, `start()` waits on it — holds the awaited start open.
+    var startGate: AsyncGate?
     var stopDelayNs: UInt64 = 0
     let root: String
 
@@ -130,6 +132,7 @@ final class FakeRecorder: RecorderHandle {
 
     func start(warning: @escaping (String) -> Void) async throws -> RecorderStartInfo {
         startCalls += 1
+        if let gate = startGate { await gate.wait() }
         if let e = startError { throw e }
         isRecording = true
         startTime = 1_800_000_000_000
@@ -183,6 +186,9 @@ final class Harness {
     let loginItems = FakeLoginItems()
     var recordersMade: [(isDual: Bool, recorder: FakeRecorder)] = []
     var nextDualStartError: Error?
+    var dualStartGate: AsyncGate?
+    /// When set, every capture probe waits on it before answering.
+    var verifyGate: AsyncGate?
     var detectCalls = 0
     var detectResult: String?
     var verdicts: [CaptureVerdict?] = []
@@ -248,6 +254,7 @@ final class Harness {
             makeRecorder: { [unowned self] config, isDual in
                 let r = FakeRecorder(isDual: isDual, root: config.outputDir)
                 if isDual, let e = self.nextDualStartError { r.startError = e }
+                if isDual { r.startGate = self.dualStartGate }
                 self.recordersMade.append((isDual, r))
                 return r
             },
@@ -263,10 +270,12 @@ final class Harness {
                 }
             },
             verifyCapture: { [unowned self] _, _ in
-                await MainActor.run {
+                let gate: AsyncGate? = await MainActor.run {
                     self.verifyCalls += 1
-                    return self.verdicts.isEmpty ? nil : self.verdicts.removeFirst()
+                    return self.verifyGate
                 }
+                if let gate { await gate.wait() }
+                return await MainActor.run { self.verdicts.isEmpty ? nil : self.verdicts.removeFirst() }
             },
             runCommand: { _, _ in ProcessResultLite(exitCode: 0) },
             drainProcesses: { (0, 0) },
@@ -292,4 +301,41 @@ final class NullCalendarSource: CalendarSource, @unchecked Sendable {
 @MainActor
 func drainMainQueue(_ rounds: Int = 20) async {
     for _ in 0..<rounds { await Task.yield() }
+}
+
+/// A gate an async fake waits on until the test opens it.
+final class AsyncGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var _arrivals = 0
+
+    var arrivals: Int { lock.withLock { _arrivals } }
+
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let resumeNow: Bool = lock.withLock {
+                _arrivals += 1
+                if isOpen { return true }
+                waiters.append(c)
+                return false
+            }
+            if resumeNow { c.resume() }
+        }
+    }
+
+    func open() {
+        let pending: [CheckedContinuation<Void, Never>] = lock.withLock {
+            isOpen = true
+            defer { waiters = [] }
+            return waiters
+        }
+        pending.forEach { $0.resume() }
+    }
+}
+
+/// Poll (yielding the main actor) until `condition` holds, or ~2 s pass.
+@MainActor
+func until(_ condition: @MainActor () -> Bool) async {
+    for _ in 0..<1000 where !condition() { try? await Task.sleep(nanoseconds: 2_000_000) }
 }

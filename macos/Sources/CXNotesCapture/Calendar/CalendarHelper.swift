@@ -298,6 +298,9 @@ enum CalendarHelper {
 
     /// The binary's `run()`. Every path finishes the handle.
     static func run(_ handle: InProcessHelperHandle, arguments: [String], backend: CalendarBackend) async {
+        // A handle killed before the body ran must not go on to touch EventKit
+        // (an access request would raise the Calendar prompt for nobody).
+        guard !handle.hasExited else { return }
         let args = ["calendar-helper"] + arguments
         guard args.count >= 2 else {
             handle.err(usage)

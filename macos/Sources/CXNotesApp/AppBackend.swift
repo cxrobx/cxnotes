@@ -341,7 +341,14 @@ public final class AppBackend: @preconcurrency SettingsBackend {
             c.error("IPC settings:update failed: \(error.localizedDescription)")
             return Self.fail(error.localizedDescription)
         }
-        for (k, v) in accepted { c.store.set(k, v) }
+        // One write for the whole patch; a save that did not reach the disk
+        // is reported as one (main.js: store.set threw → ipcFail), and none of
+        // its side effects are applied.
+        if !accepted.isEmpty && !c.store.set(accepted) {
+            let message = "Could not save settings to \(c.store.path)"
+            c.error("IPC settings:update failed: \(message)")
+            return Self.fail(message)
+        }
         if !result.rejected.isEmpty { c.warn("settings:update ignored invalid: \(result.rejected.joined(separator: ", "))") }
         if !result.unknown.isEmpty { c.warn("settings:update ignored unknown: \(result.unknown.joined(separator: ", "))") }
         c.applySettingsSideEffects(accepted)
@@ -351,7 +358,11 @@ public final class AppBackend: @preconcurrency SettingsBackend {
     public func resetSettings() async -> JSONValue {
         do {
             if c.startupLaunch.available { try c.startupLaunch.setEnabled(SettingsStore.launchAtStartupDefault) }
-            c.store.clear()
+            guard c.store.clear() else {
+                let message = "Could not reset settings in \(c.store.path)"
+                c.error("IPC settings:reset failed: \(message)")
+                return Self.fail(message)
+            }
             try c.startupLaunch.initialise()
             if !c.isRecordingActive() { c.initRecorder() }
             return Self.ok()
