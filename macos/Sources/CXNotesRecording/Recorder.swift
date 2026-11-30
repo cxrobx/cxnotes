@@ -1017,6 +1017,18 @@ public final class DualTrackRecorder: @unchecked Sendable {
         return record
     }
 
+    /// A confirmed dead-signal verdict (the probe, or the inferred one): the
+    /// system track is marked `silent`. Sticky (`STICKY_TRACK_STATUSES`): stop
+    /// never relabels it `complete`, and only a successful restart — whose
+    /// replacement may well be healthy — resets it to `recording` (main.js
+    /// `confirmDeadSystemSignal`, gotcha #16).
+    public func markSystemSilent() {
+        sync {
+            guard isRecording, !manifest.isNull else { return }
+            manifest["tracks"]["system"]["status"] = "silent"
+        }
+    }
+
     public func getStatus() -> DualStatus? {
         sync {
             guard isRecording else { return nil }
