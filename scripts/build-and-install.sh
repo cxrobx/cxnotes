@@ -24,9 +24,14 @@ LAUNCH=1
 # .wav file handle is the one sign both modes share.
 in_flight() {
   pgrep -f 'sox -t coreaudio' >/dev/null && return 0
-  local app
+  local app files
   for app in $(pgrep -f 'CXNotes.app/Contents/MacOS/CXNotes$'); do
-    lsof -p "$app" 2>/dev/null | grep -q '\.wav$' && return 0
+    # Read lsof's whole output BEFORE matching. \`lsof | grep -q\` lets grep
+    # exit on the first match while lsof is still writing; lsof then dies of
+    # SIGPIPE and, under \`pipefail\`, the pipeline FAILS — reading as "no
+    # recording" exactly when one is running (fourth review, item 1).
+    files="$(lsof -p "$app" 2>/dev/null || true)"
+    case "$files" in *.wav|*.wav$'\n'*) return 0 ;; esac
   done
   return 1
 }

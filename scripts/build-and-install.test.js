@@ -18,7 +18,7 @@ function shim(dir, name, body) {
 
 /** Run the script; `meetingStartsDuringBuild` makes the fake sox appear only
  *  once the stub build has run. */
-function run({ meetingStartsDuringBuild }) {
+function run({ meetingStartsDuringBuild = false, systemOnlyRecording = false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cxnotes-install-test-'));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
@@ -32,8 +32,16 @@ if [ "$1" = "-f" ] && [ "$2" = "sox -t coreaudio" ]; then
   ${meetingStartsDuringBuild ? `[ -f "${built}" ] && exit 0` : ''}
   exit 1
 fi
+${systemOnlyRecording ? `case "$2" in *CXNotes*) echo 4242; exit 0;; esac` : ''}
 exit 1`);
-  shim(bin, 'lsof', `${record}\nexit 1`);
+  // A system-only recording: no sox, just the app holding system.wav open.
+  // The WAV line comes FIRST and a long tail follows, so a \`grep -q\` that
+  // exits on the match leaves lsof writing into a closed pipe (SIGPIPE) —
+  // under \`pipefail\` that failed the whole check (fourth review, item 1).
+  shim(bin, 'lsof', `${record}
+${systemOnlyRecording ? `echo "CXNotes 4242 cx 12w REG 1,18 123 456 /rec/2026_session/system.wav"
+i=0; while [ $i -lt 20000 ]; do echo "CXNotes 4242 cx txt REG 1,18 1 $i /usr/lib/lib$i.dylib"; i=$((i+1)); done` : ''}
+exit 0`);
   shim(bin, 'osascript', `${record}\nexit 0`);
   shim(bin, 'pkill', `${record}\nexit 1`);
   shim(bin, 'ditto', `${record}\nmkdir -p "$2"`);
@@ -67,4 +75,12 @@ test('with nothing recording the install proceeds', () => {
   assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.calls, /osascript/);
   assert.match(r.calls, /ditto/);
+});
+
+test('a system-only recording (no sox, an open WAV) is never quit or replaced', () => {
+  const r = run({ systemOnlyRecording: true });
+  assert.doesNotMatch(r.calls, /osascript/, 'the app must not be quit mid-meeting');
+  assert.doesNotMatch(r.calls, /ditto/, 'nor replaced');
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /in flight/);
 });
