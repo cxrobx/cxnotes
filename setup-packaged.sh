@@ -4,13 +4,12 @@
 #
 # The repo's setup.sh assumes a source checkout: it clones and compiles
 # whisper.cpp, builds the native helpers, and installs the model out of the
-# build tree. None of that exists on a user's machine — the helpers already
-# ship inside CXNotes.app, and there is no repo to cd into (a packaged app's
-# __dirname points inside app.asar, a packed archive file). This script is
+# build tree. None of that exists on a user's machine — capture is built into
+# CXNotes.app itself, and there is no repo to cd into. This script is
 # what "Run Setup" launches from an installed app: it installs only what the
 # bundle cannot carry, from places a user's Mac can actually get them.
 #
-# It ships via electron-builder extraResources and is run with `bash`, so it
+# It ships in CXNotes.app/Contents/Resources and is run with `bash`, so it
 # never needs an execute bit and nothing writes into the signed bundle.
 #
 # Idempotent by design, like setup.sh: every step checks before acting, so

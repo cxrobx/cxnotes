@@ -78,11 +78,8 @@ function makeSandbox({ present = [], blackhole = true, prebuilt = {} } = {}) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'ggml-base.en.bin'), 'MODEL');
   }
-  if (prebuilt.calendarHelperSource) {
-    fs.mkdirSync(path.join(work, 'native', 'calendar-helper'), { recursive: true });
-  }
-  if (prebuilt.sckHelperSource) {
-    fs.mkdirSync(path.join(work, 'native', 'sck-audio-capture'), { recursive: true });
+  if (prebuilt.nativeAppSource) {
+    fs.mkdirSync(path.join(work, 'macos'), { recursive: true });
   }
 
   return { root, bin, home, work, log };
@@ -118,14 +115,8 @@ function stubFor(name, { blackhole, log, work }) {
         `fi\nexit 0\n`
       );
     case 'swift':
-      // The script checks for the built binary afterwards, so a stub that
-      // builds nothing would exercise the failure branch by accident.
-      return (
-        header +
-        `mkdir -p "${work}/native/calendar-helper/.build/release"\n` +
-        `touch "${work}/native/calendar-helper/.build/release/calendar-helper"\n` +
-        `exit 0\n`
-      );
+      // `swift build` succeeding is what the script reports on.
+      return header + `exit 0\n`;
     case 'uvx':
       return header + `exit 0\n`;
     default:
@@ -172,8 +163,7 @@ const FULLY_PROVISIONED = {
     whisperBinary: true,
     model: true,
     appModel: true,
-    calendarHelperSource: true,
-    sckHelperSource: true
+    nativeAppSource: true
   }
 };
 
@@ -219,7 +209,7 @@ test('setup installs cmake when it is absent', () => {
 });
 
 test('setup clones whisper.cpp when the directory is not there', () => {
-  withSandbox({ ...FULLY_PROVISIONED, prebuilt: { calendarHelperSource: true } }, (sandbox) => {
+  withSandbox({ ...FULLY_PROVISIONED, prebuilt: { nativeAppSource: true } }, (sandbox) => {
     const run = runSetup(sandbox);
 
     assert.match(run.calls, /^git clone .*whisper\.cpp\.git$/m);
@@ -290,16 +280,15 @@ test('setup never mentions BlackHole, in either direction', () => {
   }
 });
 
-test('setup builds sck-audio-capture — the only system-audio path', () => {
-  // The gap this closes: `npm run build` compiled the helper via prebuild but
-  // `./setup.sh && npm start` never did, so a from-source install silently had
-  // no system capture. With the fallback gone there is nothing to absorb that.
-  withSandbox({ ...FULLY_PROVISIONED, prebuilt: { ...FULLY_PROVISIONED.prebuilt, sckHelperSource: true } }, (sandbox) => {
+test('setup builds the native app — the only system-audio path', () => {
+  // The capture helpers are folded into the native app, so building it is what
+  // makes system capture exist at all. With no fallback there is nothing to
+  // absorb a skipped build (invariant #1).
+  withSandbox(FULLY_PROVISIONED, (sandbox) => {
     const run = runSetup(sandbox);
 
-    assert.match(run.stdout, /sck-audio-capture/, 'names the helper it is building');
-    assert.match(run.calls, /swift build -c release/, 'actually invokes the compiler');
-    assert.match(run.calls, /codesign .*sck-audio-capture/, 'signs it like calendar-helper');
+    assert.match(run.stdout, /native app/, 'names what it is building');
+    assert.match(run.calls, /swift build -c release --package-path macos --product CXNotes/, 'actually invokes the compiler');
   });
 });
 
@@ -339,24 +328,13 @@ test('setup installs the model into Application Support, not just the repo', () 
       assert.ok(fs.existsSync(installed), 'model must reach Application Support');
       assert.ok(
         fs.existsSync(path.join(sandbox.work, 'models', 'ggml-base.en.bin')),
-        'and the repo copy must stay, so npm start works untouched'
+        'and the repo copy must stay, so the standalone scripts work untouched'
       );
     }
   );
 });
 
-/* ── the Swift helper ────────────────────────────────────────── */
-
-test('setup builds and signs calendar-helper when swift is available', () => {
-  withSandbox(FULLY_PROVISIONED, (sandbox) => {
-    const run = runSetup(sandbox);
-
-    assert.match(run.calls, /^swift build -c release/m);
-    // Gotcha #7: the Calendar grant is keyed to the helper's code signature, so
-    // an unsigned helper silently re-prompts.
-    assert.match(run.calls, /^codesign .*calendar-helper/m);
-  });
-});
+/* ── the Swift toolchain ─────────────────────────────────────── */
 
 test('setup warns rather than failing when swift is not installed', () => {
   withSandbox({ ...FULLY_PROVISIONED, present: STUBBED.filter((c) => c !== 'swift') }, (sandbox) => {
