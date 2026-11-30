@@ -37,6 +37,8 @@ protocol CallTapSegment: AnyObject {
     var reportedRate: Int { get }
     var currentNominalRate: Int? { get }
     var progress: (frames: Int, peak: Int) { get }
+    /// Set once the segment's file can no longer be written (ENOSPC, EFBIG).
+    var writeError: String? { get }
     func stop(reason: String) -> CallSegmentRecord
 }
 
@@ -144,6 +146,11 @@ final class CallTap: CallTapSegment {
     /// Frames written and peak so far (Int16 scale), read off the IO queue.
     var progress: (frames: Int, peak: Int) {
         ioQueue.sync { (writer.frames, Int(peak * 32767)) }
+    }
+
+    /// Why the segment's file stopped being written, if it did (disk full).
+    var writeError: String? {
+        ioQueue.sync { writer.writeError?.localizedDescription }
     }
 
     func stop(reason: String) -> CallSegmentRecord {

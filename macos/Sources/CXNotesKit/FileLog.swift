@@ -38,7 +38,7 @@ public final class FileLog: @unchecked Sendable {
 
     @discardableResult
     public func write(_ level: String, _ text: String) -> Bool {
-        if echoToStderr { FileHandle.standardError.write(Data("[\(level)] \(text)\n".utf8)) }
+        if echoToStderr { try? FileHandle.standardError.write(contentsOf: Data("[\(level)] \(text)\n".utf8)) }
         lock.lock(); defer { lock.unlock() }
         if disabled { return false }
         if Self.skipPatterns.contains(where: { text.range(of: $0, options: .regularExpression) != nil }) { return false }
@@ -54,7 +54,7 @@ public final class FileLog: @unchecked Sendable {
             disabled = true
             try? handle?.close()
             handle = nil
-            FileHandle.standardError.write(Data("[fileLog] disabled — could not write \(file): \(error)\n".utf8))
+            try? FileHandle.standardError.write(contentsOf: Data("[fileLog] disabled — could not write \(file): \(error)\n".utf8))
             return false
         }
     }

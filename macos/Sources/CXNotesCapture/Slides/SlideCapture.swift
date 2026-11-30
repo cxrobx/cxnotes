@@ -293,7 +293,9 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 // per CHANGE is all the timeline needs.
                 guard joined != self.lastSpeakerLine else { return }
                 self.lastSpeakerLine = joined
-                handle.write(Data("\(offsetMs),\(mode),\"\(joined.replacingOccurrences(of: "\"", with: "'"))\"\n".utf8))
+                // Throwing API: the legacy `write(_:)` raises on a full disk,
+                // which in-process would abort the app. A lost row is not.
+                try? handle.write(contentsOf: Data("\(offsetMs),\(mode),\"\(joined.replacingOccurrences(of: "\"", with: "'"))\"\n".utf8))
             }
         }
     }
@@ -458,7 +460,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             try "offset_ms,file,width,height,mode,source\n".write(toFile: csvPath, atomically: true, encoding: .utf8)
         }
         csvHandle = FileHandle(forWritingAtPath: csvPath)
-        csvHandle?.seekToEndOfFile()
+        _ = try? csvHandle?.seekToEnd()
 
         if settings.speakerSampleMs > 0 {
             let textPath = (settings.outputDirectory as NSString).appendingPathComponent("screen_text.csv")
@@ -466,7 +468,7 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 try "offset_ms,mode,text\n".write(toFile: textPath, atomically: true, encoding: .utf8)
             }
             speakerHandle = FileHandle(forWritingAtPath: textPath)
-            speakerHandle?.seekToEndOfFile()
+            _ = try? speakerHandle?.seekToEnd()
         }
     }
 
@@ -494,7 +496,8 @@ final class SlideCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         let mode = currentResolution?.mode ?? "unknown"
         let source = (currentResolution?.describedTitle ?? "").replacingOccurrences(of: "\"", with: "'")
         let row = "\(offsetMs),\(name),\(Int(scaled.extent.width)),\(Int(scaled.extent.height)),\(mode),\"\(source)\"\n"
-        csvHandle?.write(Data(row.utf8))
+        // Throwing API (see the speaker rows): a full disk loses the row, not the app.
+        try? csvHandle?.write(contentsOf: Data(row.utf8))
 
         slideIndex += 1
         sink.stderr("STATUS: kept \(name) (\(mode))")

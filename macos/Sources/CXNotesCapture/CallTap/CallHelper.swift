@@ -134,6 +134,16 @@ final class CallWatcher {
 
     func watchSegment(on target: AudioObjectID) {
         guard let tap else { return }
+        // A segment whose file can no longer be written is closed out cleanly
+        // and reported; it is not retried until the call ends, because a full
+        // disk will refuse the next file too.
+        if let failure = tap.writeError {
+            finishSegment(reason: "write-failed")
+            failedThisCall = true
+            emit("error", ["detail": "could not write call audio: \(failure)"])
+            log("call audio segment \(tap.index) could not be written: \(failure)")
+            return
+        }
         let now = self.now()
         guard now - lastRateCheckMs >= 1000 else { return }
         lastRateCheckMs = now

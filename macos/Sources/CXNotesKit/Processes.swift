@@ -253,7 +253,13 @@ public final class ManagedProcess: Drainable, @unchecked Sendable {
     private var stderrEOF = false
 
     private func readable(_ h: FileHandle, stderr: Bool) {
-        let data = h.availableData
+        // A raw read(2) of what is available — what `availableData` does, but
+        // `availableData` raises an ObjC exception on a read error, which would
+        // abort the app. (`read(upToCount:)` would block until the count fills.)
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        let n = Darwin.read(h.fileDescriptor, &buffer, buffer.count)
+        if n < 0 && (errno == EINTR || errno == EAGAIN) { return } // retried on the next readability
+        let data = n > 0 ? Data(buffer[0..<n]) : Data() // an error reads as EOF
         if data.isEmpty {
             h.readabilityHandler = nil
             lock.lock(); if stderr { stderrEOF = true } else { stdoutEOF = true }; lock.unlock()
