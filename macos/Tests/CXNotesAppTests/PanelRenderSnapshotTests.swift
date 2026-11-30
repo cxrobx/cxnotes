@@ -13,11 +13,16 @@ final class PanelRenderSnapshotTests: XCTestCase {
         let model = PanelModel()
         var s = PanelState()
         let bars = (0..<40).map { 0.2 + 0.6 * abs(sin(Double($0) / 3)) }
+        if ProcessInfo.processInfo.environment["CXNOTES_PANEL_IDLE"] != "1" {
         s.recording = .init(mode: "dual", durationMs: 754_000, title: "Weekly sync", participants: "Alex Doe, Sam Roe",
                             tracks: [.init(id: "system", label: "Remote", level: 0.5, history: bars, health: "live", signal: "ok"),
                                      .init(id: "mic", label: "Me", level: 0.4, history: bars.reversed(), health: "live", signal: "ok")],
                             systemSignalDead: false, captureVerdict: "alive", silenceEnabled: true, silenceMinutes: 5,
                             silencePrompting: false)
+        } else {
+            s.recentNotes = [.init(title: "Weekly sync", path: "/v/a.md", sessionDir: "/r/s", destination: "Meetings",
+                                   needsTriage: false, summaryFailed: nil, canResummarise: false, when: "today")]
+        }
         model.state = s
         // The real window and the real sizing path (AppKitUI.fitPanel).
         let p = FloatingPanel(size: NSSize(width: 340, height: 460), activating: true) { MenubarPanelView(model: model) }

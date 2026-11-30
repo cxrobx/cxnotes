@@ -85,13 +85,16 @@ public struct PreRecordView: View {
                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.gray.opacity(0.4)))
             }
             HStack {
-                Text("⌘ + Enter to start · Esc to cancel").font(.system(size: 10)).foregroundColor(Palette.textSecondary)
                 Spacer()
+                // A visible way out: the prompt is borderless, so Esc alone
+                // was the only cancel and nothing on screen said so.
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
                 Button("Skip") { start(MeetingContextDraft()) }
                 Button("Start Recording") { start(draft) }
                     .keyboardShortcut(.return, modifiers: .command)
             }
-            Button("", action: cancel).keyboardShortcut(.cancelAction).hidden().frame(width: 0, height: 0)
+            Text("⌘ + Enter to start · Esc to cancel").font(.system(size: 10)).foregroundColor(Palette.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(16)
         .frame(width: 380)

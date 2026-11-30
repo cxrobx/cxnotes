@@ -40,6 +40,11 @@ public final class FloatingPanel: NSPanel {
         if !activating { style.insert(.nonactivatingPanel) }
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
         isFloatingPanel = true
+        // The palette is dark-only (as the Electron renderer's was), so the
+        // controls must be too: under a Light system appearance the fields drew
+        // white with near-white text (found on the first real install). Same
+        // rule as the settings window.
+        appearance = NSAppearance(named: .darkAqua)
         level = .statusBar
         hidesOnDeactivate = false
         isMovableByWindowBackground = true
