@@ -73,11 +73,9 @@ extension Coordinator {
             if let mic = resolveMicDevice() {
                 config.micDevice = mic
                 config.slideSourceBundle = slideSourceBundle()
-                let dual = env.makeRecorder(config, true)
-                dual?.onAudioSystemHang = { [weak self] hang in
-                    Task { @MainActor in await self?.handleAudioSystemHang(hang) }
-                }
-                dualRecorder = dual
+                // The hang callback is wired at start, with that recording's
+                // generation (see `startRecordingWithContext`).
+                dualRecorder = env.makeRecorder(config, true)
                 log("DualTrackRecorder initialised with mic: \(mic)")
             } else {
                 warn("No mic device available - dual mode will fall back to system-only")
@@ -94,7 +92,16 @@ extension Coordinator {
     /// answering. On 2026-11-20 this froze the whole Mac 53 s later. Stop
     /// through the one stop path (invariant #9) so our captures stop adding to
     /// the pile-up, then offer the fix that clears it without a reboot.
-    func handleAudioSystemHang(_ hang: AudioHang) async {
+    ///
+    /// `generation` is the recording the hang was detected in. Evidence
+    /// collection runs for seconds before this is called, so by then that
+    /// recording may have been stopped and another started; the stop belongs
+    /// to the recording that hung, never to the next one.
+    func handleAudioSystemHang(_ hang: AudioHang, generation: Int? = nil) async {
+        if let generation, generation != recordingGeneration {
+            warn("[startup] ignoring an audio-hang report from an earlier recording")
+            return
+        }
         error("[startup] audio system hang — stopping and offering a coreaudiod restart")
         _ = await stopRecording("audio-system-hang")
         let (message, detail) = StartupWatchdog.audioHangMessage(hang.evidence)
@@ -198,11 +205,17 @@ extension Coordinator {
         store.set("meetingContext", context.flatJSON)
 
         // Reinitialise so the recorder picks up the new context. Guarded by
-        // the caller paths, which never reach here mid-recording.
+        // the caller paths, which never reach here mid-recording — and a start
+        // still in flight counts as recording (invariant #11).
         if isRecordingActive() {
-            warn("[Recording] start ignored — a recording is already running")
+            warn("[Recording] start ignored — a recording is already running or starting")
             return
         }
+        // Claimed before the first await, so concurrent starts are impossible.
+        startInProgress = true
+        defer { startInProgress = false }
+        recordingGeneration += 1
+        let generation = recordingGeneration
         initRecorder()
 
         // No polling or banners during a recording.
@@ -224,11 +237,16 @@ extension Coordinator {
                 dual.onSystemPartChange = { [weak self] file in
                     Task { @MainActor in self?.retargetSystemTrack(file) }
                 }
+                dual.onAudioSystemHang = { [weak self] hang in
+                    Task { @MainActor in await self?.handleAudioSystemHang(hang, generation: generation) }
+                }
                 let result = try await dual.start(warning: { cxlog.warn($0) })
+                startInProgress = false
                 log("Dual recording started in: \(result.sessionDir ?? "")")
                 writeMeetingSkeleton(result.sessionDir, context)
             } else if let single = recorder {
                 let result = try await single.start(warning: { cxlog.warn($0) })
+                startInProgress = false
                 currentRecordingPath = result.filepath
                 log("Recording started: \(result.filepath ?? "")")
                 log("System-only recording — skipping meeting skeleton (no session directory)")
@@ -255,6 +273,7 @@ extension Coordinator {
                                       "startTime": .number(scheduler.nowMs())])
             if let c = companion { emit("companion-mode-status", ["active": true, "provider": .string(c)]) }
         } catch {
+            startInProgress = false // so the resumes below see nothing recording
             self.error("Recording did not start: \(error.localizedDescription)")
             startMeetingDetectorIfEnabled()
             startCalendarSuggesterIfEnabled()
@@ -305,8 +324,13 @@ extension Coordinator {
         stopInProgress = true
         defer { stopInProgress = false; stopFlipped = false }
 
-        let useDual = recordingMode == "dual" && (dualRecorder?.isRecording ?? false)
-        guard let active = useDual ? dualRecorder : recorder else { return .skippedResult }
+        // Whichever recorder is ACTUALLY recording — never derived from the
+        // stored `recordingMode`, which a settings save can change mid-meeting
+        // (the change applies at the next start, invariant #11). Deriving it
+        // from the setting stopped the idle recorder and left the dual capture
+        // running with nobody to stop it.
+        guard let active = liveRecorder else { return .skippedResult }
+        let useDual = active.isDual
         // Captured BEFORE the stop so the marker flush cannot race the
         // recorder's own teardown.
         let markerSessionDir = useDual ? active.sessionDir : nil

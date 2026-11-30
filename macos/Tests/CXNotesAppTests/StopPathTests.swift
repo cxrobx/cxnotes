@@ -127,10 +127,20 @@ final class StopPathTests: XCTestCase {
     func testSettingsSaveMidRecordingDoesNotReinitialiseTheRecorder() async {
         await h.startRecording()
         let made = h.recordersMade.count
+        let live = h.dual!
+        // Saved for real, as settings:update does — the stored mode now says
+        // "system" while the dual recorder is the one recording.
+        h.store.set("recordingMode", "system")
         h.coordinator.applySettingsSideEffects(["recordingMode": "system"])
         XCTAssertEqual(h.recordersMade.count, made, "invariant #11")
-        XCTAssertTrue(h.dual?.isRecording ?? false)
-        _ = await h.coordinator.stopRecording()
+        XCTAssertTrue(live.isRecording)
+        let r = await h.coordinator.stopRecording()
+        // Stop targets the recorder that is RECORDING, not the stored mode.
+        XCTAssertEqual(live.stopCalls, 1)
+        XCTAssertFalse(live.isRecording, "the dual capture must not run on")
+        XCTAssertEqual(r.mode, "dual")
+        XCTAssertEqual(h.single?.stopCalls, 0, "the idle recorder is never 'stopped'")
+        h.store.set("recordingMode", "dual")
         h.coordinator.applySettingsSideEffects(["recordingMode": "dual"])
         XCTAssertGreaterThan(h.recordersMade.count, made)
     }
