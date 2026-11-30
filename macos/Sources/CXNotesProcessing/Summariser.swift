@@ -205,7 +205,11 @@ public struct Summariser: Sendable {
         if let r = transcriptPath.range(of: "_transcript.txt") {
             outputPath = transcriptPath.replacingCharacters(in: r, with: "_notes.md")
         } else {
-            outputPath = transcriptPath
+            // A transcript not named `*_transcript.txt` (a user-picked file)
+            // used to get notes written OVER it — JS `.replace` left the path
+            // unchanged. Write beside it instead; the transcript is the only
+            // copy of the meeting's text.
+            outputPath = transcriptPath.deletingPathExtension + "_notes.md"
         }
         cxlog.info("Summarising \(transcriptPath)")
         let prompt = Self.buildNotesPrompt(transcript: transcript, transcriptPath: transcriptPath)

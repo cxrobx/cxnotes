@@ -52,6 +52,17 @@ final class PromptParityTests: XCTestCase {
         XCTAssertEqual(p2, Fixtures.text("notes-plain.prompt.txt"))
     }
 
+    /// A transcript not named `*_transcript.txt` must not be overwritten by
+    /// its own notes (JS `.replace` left the path unchanged).
+    func testNotesNeverOverwriteAnOddlyNamedTranscript() async throws {
+        let root = makeTempDir()
+        let path = join(root, "call-recording.txt")
+        FS.writeText("Only copy of the meeting.\n", to: path)
+        _ = try await capturePrompt { try await $0.generateNotes(transcriptPath: path, options: LLMOptions(provider: "claude")) }
+        XCTAssertEqual(FS.readText(path), "Only copy of the meeting.\n", "the transcript survives")
+        XCTAssertEqual(FS.readText(join(root, "call-recording_notes.md")), "## Notes\nok")
+    }
+
     func testEmptyTranscriptsAreRefused() async {
         let root = makeTempDir()
         let path = join(root, "x_transcript.txt")

@@ -313,6 +313,14 @@ public enum NoteNaming {
             // `path.join` semantics: a leading slash on the subfolder does not
             // re-root it (Kit's `join` would).
             let targetDir = (join(vaultDir, String(sub.drop(while: { $0 == "/" }))) as NSString).standardizingPath
+            // A subfolder from settings may carry `..`; one that resolves
+            // outside the vault is not a filing destination. Fall back to the
+            // flat export rather than writing elsewhere on disk.
+            let root = (vaultDir as NSString).standardizingPath
+            guard targetDir == root || targetDir.hasPrefix(root.hasSuffix("/") ? root : root + "/") else {
+                cxlog.warn("Export subfolder \(sub) resolves outside the vault — exporting to the vault root")
+                return join(vaultDir, filename)
+            }
             return join(targetDir, resolveCollision(dir: targetDir, filename: filename))
         }
         return join(vaultDir, filename)

@@ -170,10 +170,12 @@ public struct FilingPromptView: View {
     let noteTitle: String
     let candidates: [FilingCandidate]
     let alphas: GlassAlphas
-    let choose: (String) -> Void
+    /// Returns whether the move succeeded. On failure the prompt stays open
+    /// for another pick, so the buttons must come back (review item 15).
+    let choose: (String) -> Bool
     @State private var busy = false
 
-    public init(noteTitle: String, candidates: [FilingCandidate], alphas: GlassAlphas, choose: @escaping (String) -> Void) {
+    public init(noteTitle: String, candidates: [FilingCandidate], alphas: GlassAlphas, choose: @escaping (String) -> Bool) {
         self.noteTitle = noteTitle; self.candidates = candidates; self.alphas = alphas; self.choose = choose
     }
 
@@ -188,11 +190,11 @@ public struct FilingPromptView: View {
                 }
                 Spacer()
                 // ✕ and "Leave in Inbox" are the same non-destructive dismiss.
-                Button { choose("inbox") } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+                Button { _ = choose("inbox") } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
             }
             Text(noteTitle).font(.system(size: 11, weight: .medium)).lineLimit(1)
             ForEach(candidates.prefix(3)) { c in
-                Button { busy = true; choose(c.id) } label: {
+                Button { busy = true; if !choose(c.id) { busy = false } } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(c.label).font(.system(size: 12))
                         Text(c.rel).font(.system(size: 10)).foregroundColor(Palette.textSecondary)
@@ -200,7 +202,7 @@ public struct FilingPromptView: View {
                     .background(Palette.surfaceCard.opacity(alphas.card)).clipShape(RoundedRectangle(cornerRadius: 6))
                 }.buttonStyle(.plain).disabled(busy)
             }
-            Button("Leave in Inbox") { choose("inbox") }.controlSize(.small)
+            Button("Leave in Inbox") { _ = choose("inbox") }.controlSize(.small)
         }
         .padding(12)
         .frame(width: 360)

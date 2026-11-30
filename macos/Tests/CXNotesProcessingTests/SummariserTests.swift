@@ -17,6 +17,16 @@ final class SummariserTests: XCTestCase {
         return (root, vaultDir, notesPath)
     }
 
+    /// A subfolder that resolves outside the vault is not a destination.
+    func testSubfolderEscapingTheVaultFallsBackToTheRoot() throws {
+        let f = makeFixture()
+        let out = try XCTUnwrap(export(f.notesPath, f.vaultDir, ExportOptions(title: "Escape", subdirectory: "../outside")))
+        XCTAssertEqual(out.deletingLastPathComponent, f.vaultDir)
+        XCTAssertFalse(FS.exists(join(f.root, "outside")))
+        let inside = try XCTUnwrap(export(f.notesPath, f.vaultDir, ExportOptions(title: "Inside", subdirectory: "Clients/../Inbox")))
+        XCTAssertEqual(inside.deletingLastPathComponent, join(f.vaultDir, "Inbox"))
+    }
+
     func export(_ notes: String, _ vault: String?, _ options: ExportOptions) throws -> String? {
         try NoteNaming.exportNotesToObsidian(notesPath: notes, vaultDir: vault, options: options, profile: profile)
     }

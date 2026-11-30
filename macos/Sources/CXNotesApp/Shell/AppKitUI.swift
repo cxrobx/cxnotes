@@ -325,9 +325,10 @@ public final class AppKitUI: NSObject, AppUI {
         filing = floating(NSSize(width: 360, height: CGFloat(72 + (min(3, candidates.count) + 1) * 36 + 12))) {
             FilingPromptView(noteTitle: noteTitle, candidates: candidates, alphas: alphas,
                              choose: { [weak self] id in
-                                 guard let c = self?.coordinator else { return }
+                                 guard let c = self?.coordinator else { return false }
                                  let r = c.filingChoose(id)
                                  if !r.success, let e = r.error { c.showNotification("Could not move the note", e, isError: true) }
+                                 return r.success
                              })
         }
     }
