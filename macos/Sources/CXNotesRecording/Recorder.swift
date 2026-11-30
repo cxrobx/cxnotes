@@ -351,6 +351,10 @@ public final class DualTrackRecorder: @unchecked Sendable {
     /// Set while we deliberately kill the system capture, so its exit handler
     /// can tell our restart apart from the capture dying on us.
     var restartingSystem = false
+    /// Set only while a restart is actually killing the old capture. An exit
+    /// before that — during the restart's preflight — is the capture really
+    /// dying, not our kill, and must not be swallowed (fifth review, item 1).
+    var restartKillingSystem = false
     var stopping = false
     /// An unexpected system-capture exit that arrived while `start()` was
     /// still running (the in-process helper can report exit 4 before
@@ -414,9 +418,22 @@ public final class DualTrackRecorder: @unchecked Sendable {
 
     private func systemExited(_ code: Int32, death: ExitClaim) {
         let proceed: Bool = sync {
-            // A restart kills on purpose and a stop kills in the ordinary way.
-            // Neither is the capture failing.
-            if restartingSystem || stopping { return false }
+            // A stop kills in the ordinary way: not the capture failing.
+            if stopping { return false }
+            if restartingSystem {
+                // Our own restart killing the old capture: expected.
+                if restartKillingSystem { return false }
+                // The CURRENT capture died during the restart's preflight. Record
+                // it — if the preflight then fails, nothing else will, and Stop
+                // would have filed a partial track as `complete`. The restart in
+                // flight replaces the capture if it can, so start no second one.
+                if let current = currentSystemDeath, current !== death { return false }
+                if death.claim() {
+                    manifest["tracks"]["system"]["status"] = "failed"
+                    cxlog.error("System capture exited (code \(code)) while a restart was preparing")
+                }
+                return false
+            }
             if !isRecording {
                 // Still starting: queue it for the moment the recording is live.
                 if starting && pendingSystemExit == nil {
@@ -498,7 +515,7 @@ public final class DualTrackRecorder: @unchecked Sendable {
         // blanket release at return could clear the claim of the NEXT restart
         // that a death found at publication has already started.
         var claimReleased = false
-        defer { if !claimReleased { sync { restartingSystem = false } } }
+        defer { if !claimReleased { sync { restartingSystem = false; restartKillingSystem = false } } }
         // Resolved BEFORE anything is killed: if the capture has gone missing
         // there is no replacement, and a silent capture still running is worth
         // more than none at all.
@@ -510,7 +527,7 @@ public final class DualTrackRecorder: @unchecked Sendable {
         }
         cxlog.warn("Restarting system capture: \(reason)")
 
-        if let dying = sync({ systemProcess }) {
+        if let dying = sync({ () -> HelperHandle? in restartKillingSystem = true; return systemProcess }) {
             dying.terminate()
             if !(await clock.waitForExit(dying, timeoutMs: RecorderCore.restartStopGraceMs)) {
                 dying.forceKill()
@@ -567,6 +584,7 @@ public final class DualTrackRecorder: @unchecked Sendable {
                 manifest["tracks"]["system"]["status"] = diedWith == nil ? "recording" : "failed"
                 // From here an exit is the capture failing, not our restart.
                 restartingSystem = false
+                restartKillingSystem = false
                 claimReleased = true
                 return (true, diedWith)
             }
@@ -662,6 +680,7 @@ public final class DualTrackRecorder: @unchecked Sendable {
             manifest = initialManifest(sessionId: timestamp, startedAt: clock.now())
             stopping = false
             restartingSystem = false
+            restartKillingSystem = false
             pendingSystemExit = nil
             systemRestartCount = 0
             lastSystemRestartAt = 0

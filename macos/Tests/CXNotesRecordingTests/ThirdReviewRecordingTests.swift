@@ -81,3 +81,31 @@ extension RecorderTests {
         rec.cleanup()
     }
 }
+
+extension RecorderTests {
+    /// Fifth review, item 1: the current capture dies while a restart is still
+    /// in its preflight, and the preflight then fails. The death must be
+    /// recorded — Stop must not file the partial track as `complete`.
+    func testADeathDuringAFailedRestartPreflightIsRecorded() async throws {
+        let dir = makeTempDir()
+        let h = FakeCaptureHelpers()
+        h.onStart = { handle in
+            writeCapture(handle.arguments[0], 2)
+            handle.stderr("STATUS: Capturing system audio")
+        }
+        let (rec, _) = liveRecorder(h, dir: dir)
+        _ = try await rec.start()
+        let original = try XCTUnwrap(h.started(.sckAudio).first)
+        let gate = AsyncGate()
+        rec.resolveCapture = { await gate.wait(); throw CXNotesError("capture module unavailable") }
+        let restarting = Task { await rec.restartSystemCapture("no audio since the recording began") }
+        await until { gate.arrivals == 1 }
+        original.exit(RecorderCore.exitStreamDied)      // dies during the preflight
+        gate.open()
+        let r = await restarting.value
+        XCTAssertFalse(r.restarted)
+        XCTAssertEqual(rec.manifest["tracks"]["system"]["status"], "failed")
+        let stopped = try await rec.stop()
+        XCTAssertEqual(stopped.manifest["tracks"]["system"]["status"], "failed", "a partial track is not complete")
+    }
+}
