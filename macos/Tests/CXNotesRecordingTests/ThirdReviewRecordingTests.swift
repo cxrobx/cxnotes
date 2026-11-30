@@ -53,3 +53,31 @@ final class ThirdReviewSoxTimeoutTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(began), 5)
     }
 }
+
+extension RecorderTests {
+    /// Fourth review, item 3: the old capture is seen dead, the replacement is
+    /// published healthy, and only THEN does the old capture's exit callback
+    /// arrive. It must not mark the replacement failed or restart it.
+    func testARetiredCapturesLateExitNeverActsOnItsReplacement() async throws {
+        let dir = makeTempDir()
+        let h = FakeCaptureHelpers()
+        h.onStart = { handle in
+            writeCapture(handle.arguments[0], 2)
+            handle.stderr("STATUS: Capturing system audio")
+        }
+        let (rec, _) = liveRecorder(h, dir: dir)
+        rec.resolveCapture = { "sck" }
+        _ = try await rec.start()
+        let original = try XCTUnwrap(h.started(.sckAudio).first)
+        original.exitDeferringCallback(RecorderCore.exitStreamDied)   // status visible, callback pending
+        let r = await rec.restartSystemCapture("no audio since the recording began")
+        XCTAssertTrue(r.restarted)
+        XCTAssertEqual(rec.manifest["tracks"]["system"]["status"], "recording")
+        original.deliverDeferredExit()                                // the retired capture's late exit
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(rec.manifest["tracks"]["system"]["status"], "recording",
+                       "a retired capture's exit says nothing about the healthy replacement")
+        XCTAssertEqual(h.started(.sckAudio).count, 2, "and spends no further restart")
+        rec.cleanup()
+    }
+}

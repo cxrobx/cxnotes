@@ -325,6 +325,13 @@ public final class DualTrackRecorder: @unchecked Sendable {
     var startupWatchdog: Cancellable?
     var trace: StartupTrace?
     var systemProcess: HelperHandle?
+    /// The exit claim of the CURRENT system capture. An exit from any other
+    /// capture is a retired one's: the in-process handle reports its exit
+    /// status before its `onExit` callback runs, so a restart can see the old
+    /// capture dead, publish the replacement, and only then receive the old
+    /// exit — which used to mark the healthy replacement `failed` and restart
+    /// it (fourth review, item 3). Nil until the first capture is published.
+    var currentSystemDeath: ExitClaim?
     var systemCapturing = CaptureFlag()
     var micProcess: HelperHandle?
     public internal(set) var captureMethod: String?
@@ -418,6 +425,8 @@ public final class DualTrackRecorder: @unchecked Sendable {
                 }
                 return false
             }
+            // A retired capture's late exit says nothing about the current one.
+            if let current = currentSystemDeath, current !== death { return false }
             // Already handled by the restart that published this capture.
             guard death.claim() else { return false }
             manifest["tracks"]["system"]["status"] = "failed"
@@ -549,6 +558,7 @@ public final class DualTrackRecorder: @unchecked Sendable {
                 guard canOwnNewCapture() else { return (false, nil) }
                 systemProcess = h
                 systemCapturing = flag
+                currentSystemDeath = death
                 systemParts.append(StitchPart(file: nextFile, bytes: 0, stoppedAt: nil, spawnedAt: clock.now()))
                 systemRestartCount += 1
                 lastSystemRestartAt = clock.now()
@@ -669,8 +679,8 @@ public final class DualTrackRecorder: @unchecked Sendable {
 
         // System audio (16 kHz mono — whisper.cpp's native format).
         do {
-            let (h, flag, _) = try spawnSystemCapture(systemFile!)
-            sync { systemProcess = h; systemCapturing = flag }
+            let (h, flag, death) = try spawnSystemCapture(systemFile!)
+            sync { systemProcess = h; systemCapturing = flag; currentSystemDeath = death }
         } catch {
             cxlog.error("System capture process error: \(error)")
             sync { manifest["tracks"]["system"]["status"] = "error" }

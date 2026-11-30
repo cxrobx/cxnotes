@@ -79,6 +79,24 @@ final class FakeHelperHandle: HelperHandle, ProcessIdentified, @unchecked Sendab
         w.forEach { $0.resume(returning: code) }
     }
 
+    /// Report the exit status NOW but deliver `onExit` only on
+    /// `deliverDeferredExit()` — the in-process handle's real ordering (status
+    /// first, callback after), which lets a reader see the capture dead before
+    /// its exit is handled.
+    private var deferredExit: Int32?
+    func exitDeferringCallback(_ code: Int32) {
+        lock.lock()
+        if _exit != nil { lock.unlock(); return }
+        _exit = code; deferredExit = code
+        let w = waiters; waiters = []
+        lock.unlock()
+        w.forEach { $0.resume(returning: code) }
+    }
+    func deliverDeferredExit() {
+        lock.lock(); let c = deferredExit; deferredExit = nil; lock.unlock()
+        if let c { io.onExit(c) }
+    }
+
     func terminate() {
         lock.lock(); _signals.append("SIGTERM"); lock.unlock()
         guard !hasExited else { return }
