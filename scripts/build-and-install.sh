@@ -9,8 +9,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP_SRC="$ROOT/macos/dist/CXNotes.app"
-APP_DST="/Applications/CXNotes.app"
+# Overridable only so scripts/build-and-install.test.js can run this against a
+# scratch folder and a stub build; nobody sets them in normal use.
+APP_SRC="${CXNOTES_APP_SRC:-$ROOT/macos/dist/CXNotes.app}"
+APP_DST="${CXNOTES_APP_DST:-/Applications/CXNotes.app}"
+BUILD_CMD="${CXNOTES_BUILD_CMD:-$ROOT/scripts/build-native-app.sh}"
 EXE="$APP_DST/Contents/MacOS/CXNotes"
 LAUNCH=1
 [ "${1:-}" = "--no-launch" ] && LAUNCH=0
@@ -32,7 +35,14 @@ if in_flight; then
   exit 1
 fi
 
-"$ROOT/scripts/build-native-app.sh"
+"$BUILD_CMD"
+
+# Again, immediately before the quit: the build takes minutes, and a meeting
+# that started during it is exactly as unrepeatable as one running before it.
+if in_flight; then
+  echo "[build-and-install] A recording started during the build and is in flight. Nothing was quit or installed; stop it and run this again." >&2
+  exit 1
+fi
 
 echo "[build-and-install] quitting the running app (lets the quit drain run, invariant #21)"
 osascript -e 'tell application id "com.christopherrobinson.cxnotes" to quit' 2>/dev/null || true
