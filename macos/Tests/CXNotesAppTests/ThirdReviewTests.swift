@@ -361,3 +361,23 @@ final class FifthReviewLoginItemTests: XCTestCase {
         XCTAssertFalse(h.loginItems.writes.contains(false), "never unregistered toward an unknown state")
     }
 }
+
+/// Sixth review, item 6: a KNOWN original state is restored even when the
+/// reads around the rollback fail transiently.
+@MainActor
+final class SixthReviewLoginItemTests: XCTestCase {
+    var h: Harness!
+    override func setUp() async throws { h = Harness() }
+    override func tearDown() async throws { h.cleanup() }
+
+    func testAKnownOnStateIsRestoredThroughTransientReadErrors() async {
+        h.loginItems.openAtLogin = true
+        let backend = AppBackend(coordinator: h.coordinator)
+        chmod(h.root, 0o500)                       // the save will fail
+        defer { chmod(h.root, 0o755) }
+        h.loginItems.failReadsAfterNextWrite = 2   // two reads after disabling fail
+        let r = await backend.updateSettings(["launchAtStartup": false, "retentionDays": 30])
+        XCTAssertEqual(r["success"].boolValue, false)
+        XCTAssertTrue(h.loginItems.openAtLogin, "the item that was on is back on (writes \(h.loginItems.writes))")
+    }
+}

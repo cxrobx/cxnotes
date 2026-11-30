@@ -388,8 +388,10 @@ public final class AppBackend: @preconcurrency SettingsBackend {
     func restoreLoginItem(_ before: Bool?) -> String {
         guard c.startupLaunch.available else { return "" }
         guard let before else { return Self.loginItemUnverified }
-        guard let now = readLoginItem() else { return Self.loginItemUnverified }
-        if now == before { return "" }
+        // The target is KNOWN, so an unreadable current state is no reason
+        // not to restore it: write it and verify. Skipping on a transient
+        // read error left a deliberately-on item off (sixth review, item 6).
+        if let now = readLoginItem(), now == before { return "" }
         do { try c.startupLaunch.setEnabled(before) }
         catch { c.error("Could not restore launch on startup after a failed save: \(error.localizedDescription)") }
         return readLoginItem() == before ? "" : Self.loginItemUnverified
