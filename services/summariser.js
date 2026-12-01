@@ -31,8 +31,8 @@ const LLM_TIMEOUT = 300000; // 5 minutes (large transcripts need more time)
  * drift with a CLI upgrade.
  *
  * The Codex model must be one the INSTALLED codex-cli can run, not merely one
- * the account has: `~/.codex/config.toml` asks for `gpt-5.6-sol`, which
- * codex-cli 0.140.0 rejects with a 400 ("requires a newer version of Codex")
+ * the account has: `~/.codex/config.toml` once asked for a model that
+ * codex-cli 0.140.0 rejected with a 400 ("requires a newer version of Codex")
  * — every summary would then quietly land on the next provider. Check with
  * `echo hi | codex exec -m <model> --skip-git-repo-check --ephemeral`
  * before bumping.

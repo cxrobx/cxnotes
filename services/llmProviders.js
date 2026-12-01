@@ -29,7 +29,7 @@ const PROVIDERS = Object.freeze({
     label: 'Codex',
     bin: 'codex',
     kind: 'subscription',
-    defaultModel: 'gpt-5.5',
+    defaultModel: 'gpt-6.2-sol',
     // Install hint. Codex is OpenAI's — it is NOT published under @anthropic-ai.
     install: 'npm install -g @openai/codex',
   }),
@@ -38,7 +38,7 @@ const PROVIDERS = Object.freeze({
     label: 'Claude',
     bin: 'claude',
     kind: 'subscription',
-    defaultModel: 'claude-opus-5',
+    defaultModel: 'claude-opus-5-5',
     install: 'npm install -g @anthropic-ai/claude-code',
   }),
   ollama: Object.freeze({
@@ -142,12 +142,37 @@ function describeNoProviderAvailable(preference, available = {}, opts = {}) {
  * Resolve the model for a provider: user override, else the pinned default.
  *
  * @param {string} id - Provider id
- * @param {object} [overrides] - { codex: 'gpt-5.5', ... }; blank = use default
+ * @param {object} [overrides] - { codex: 'gpt-6.2-sol', ... }; blank = use default
  */
 function resolveModel(id, overrides = {}) {
   if (!isKnownProvider(id)) return null;
-  const override = String((overrides || {})[id] || '').trim();
+  const override = currentModelId(String((overrides || {})[id] || '').trim());
   return override || PROVIDERS[id].defaultModel;
+}
+
+/**
+ * Map a saved override from a retired model generation to the current model
+ * for its tier, so a choice saved before the models moved keeps summarising
+ * instead of failing over to the next provider. Anything else is kept.
+ *
+ * @param {string} model
+ * @returns {string}
+ */
+function currentModelId(model) {
+  const m = String(model || '').trim();
+  if (m.startsWith('gpt-5')) {
+    if (/mini|nano|luna/.test(m)) return 'gpt-6-luna';
+    if (m.includes('terra')) return 'gpt-6.1-terra';
+    return 'gpt-6.2-sol';
+  }
+  for (const [family, current] of [
+    ['claude-haiku-', 'claude-haiku-5-5'],
+    ['claude-sonnet-', 'claude-sonnet-5-5'],
+    ['claude-opus-', 'claude-opus-5-5'],
+  ]) {
+    if (m.startsWith(family) && !m.startsWith(current)) return current;
+  }
+  return m;
 }
 
 /**
@@ -203,5 +228,6 @@ module.exports = {
   resolveProviderOrder,
   describeNoProviderAvailable,
   resolveModel,
+  currentModelId,
   readStoredLlmOptions,
 };

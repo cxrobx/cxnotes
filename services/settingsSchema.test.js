@@ -138,19 +138,19 @@ test('filing rules must be an array, but entries are not validated here', () => 
 test('a blank model override is stored as absent, not as an empty string', () => {
   // "Cleared" and "never set" must be one state — both mean "use the pinned
   // default", and a stored '' would defeat resolveModel (invariant #19).
-  const { accepted } = coerce({ llmModels: { codex: 'gpt-5.5', claude: '   ', ollama: '' } });
+  const { accepted } = coerce({ llmModels: { codex: 'gpt-6.2-sol', claude: '   ', ollama: '' } });
 
-  assert.deepStrictEqual(accepted.llmModels, { codex: 'gpt-5.5' });
+  assert.deepStrictEqual(accepted.llmModels, { codex: 'gpt-6.2-sol' });
 });
 
 test('model overrides for unknown providers are dropped', () => {
-  const { accepted } = coerce({ llmModels: { codex: 'gpt-5.5', notAProvider: 'x' } });
+  const { accepted } = coerce({ llmModels: { codex: 'gpt-6.2-sol', notAProvider: 'x' } });
 
-  assert.deepStrictEqual(accepted.llmModels, { codex: 'gpt-5.5' });
+  assert.deepStrictEqual(accepted.llmModels, { codex: 'gpt-6.2-sol' });
 });
 
 test('a non-object llmModels is rejected', () => {
-  assert.deepStrictEqual(coerce({ llmModels: 'gpt-5.5' }).rejected, ['llmModels']);
+  assert.deepStrictEqual(coerce({ llmModels: 'gpt-6.2-sol' }).rejected, ['llmModels']);
   assert.deepStrictEqual(coerce({ llmModels: null }).rejected, ['llmModels']);
 });
 
