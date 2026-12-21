@@ -15,24 +15,16 @@ import ScreenCaptureKit
 func run() async {
     let args = CommandLine.arguments
 
-    // Handle --check flag (permission/availability test)
-    if args.contains("--check") {
-        do {
-            _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            fputs("STATUS: ScreenCaptureKit available and permitted\n", stderr)
-            exit(0)
-        } catch {
-            fputs("ERROR: \(error.localizedDescription)\n", stderr)
-            exit(2)
-        }
-    }
-
-    // Parse arguments
     guard args.count >= 2 else {
         fputs("Usage: sck-audio-capture <output-path> [--sample-rate 48000] [--channels 2] [--bit-depth 16] [--check]\n", stderr)
         exit(1)
     }
 
+    guard !args[1].hasPrefix("-") || args[1] == "--check" else {
+        fputs("ERROR: Unexpected argument\n", stderr)
+        exit(64)
+    }
+    var checkOnly = args[1] == "--check"
     let outputPath = args[1]
     var sampleRate = 48000
     var channels = 2
@@ -77,9 +69,24 @@ func run() async {
                 fputs("ERROR: --filter-shape must be 'including' or 'excluding'\n", stderr)
                 exit(1)
             }
-        default:
-            fputs("WARNING: Unknown argument: \(args[i])\n", stderr)
+        case "--check":
+            checkOnly = true
             i += 1
+        default:
+            fputs("ERROR: Unexpected argument\n", stderr)
+            exit(64)
+        }
+    }
+
+    // Handle --check flag (permission/availability test)
+    if checkOnly {
+        do {
+            _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            fputs("STATUS: ScreenCaptureKit available and permitted\n", stderr)
+            exit(0)
+        } catch {
+            fputs("ERROR: \(error.localizedDescription)\n", stderr)
+            exit(2)
         }
     }
 
