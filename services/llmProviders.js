@@ -160,7 +160,7 @@ function resolveModel(id, overrides = {}) {
  */
 function currentModelId(model) {
   const m = String(model || '').trim();
-  if (m.startsWith('gpt-5')) {
+  if (m.startsWith('gpt-5')) { // model-pin-ok: migration map from the retired generation
     if (/mini|nano|luna/.test(m)) return 'gpt-6-luna';
     if (m.includes('terra')) return 'gpt-6.1-terra';
     return 'gpt-6.2-sol';
