@@ -23,7 +23,7 @@ public enum LLMProviders {
         "codex": LLMProvider(id: "codex", label: "Codex", bin: "codex", kind: "subscription",
                              defaultModel: "gpt-6.1-sol", install: "npm install -g @openai/codex"),
         "claude": LLMProvider(id: "claude", label: "Claude", bin: "claude", kind: "subscription",
-                              defaultModel: "claude-opus-5", install: "npm install -g @anthropic-ai/claude-code"),
+                              defaultModel: "opus", install: "npm install -g @anthropic-ai/claude-code"),
         "ollama": LLMProvider(id: "ollama", label: "Ollama", bin: "ollama", kind: "local",
                               defaultModel: "qwen3.5:4b", install: "brew install ollama && ollama pull qwen3.5:4b"),
     ]
@@ -62,11 +62,23 @@ public enum LLMProviders {
             + lines.joined(separator: "\n")
     }
 
-    /// Blank override = the pinned default.
+    /// Blank override = the default. Claude's default names a tier, which its
+    /// CLI resolves to the newest release it knows.
     public static func resolveModel(_ id: String, overrides: [String: String] = [:]) -> String? {
         guard let p = all[id] else { return nil }
-        let o = (overrides[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let o = currentModelId((overrides[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
         return o.isEmpty ? p.defaultModel : o
+    }
+
+    /// A saved Claude id up to 5.5 becomes its tier's alias, so a choice saved
+    /// before the models moved keeps answering. Newer and custom ids are kept.
+    public static func currentModelId(_ model: String) -> String {
+        let parts = model.split(separator: "-")
+        guard parts.count >= 3, parts[0] == "claude", ["haiku", "sonnet", "opus"].contains(parts[1]),
+              let major = Int(parts[2]) else { return model }
+        // A longer number is a release date, not a minor version.
+        let minor = parts.count > 3 && parts[3].count <= 2 ? Int(parts[3]) ?? 0 : 0
+        return (major, minor) <= (5, 5) ? String(parts[1]) : model
     }
 }
 

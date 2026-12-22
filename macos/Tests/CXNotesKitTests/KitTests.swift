@@ -130,6 +130,20 @@ final class LLMProviderTests: XCTestCase {
         XCTAssertEqual(LLMProviders.resolveOrder(preference: "ollama", available: ["codex": true], strict: true), [])
         XCTAssertEqual(LLMProviders.normalisePreference("Bogus"), "auto")
     }
+
+    func testClaudeModelsResolveToTheirTier() {
+        XCTAssertEqual(LLMProviders.resolveModel("claude"), "opus")
+        for (saved, expected) in [
+            ("claude-opus-5", "opus"), ("claude-opus-5-5", "opus"), ("sonnet", "sonnet"),
+            ("claude-haiku-4-5-20251001", "haiku"), // model-pin-ok: migration input
+            ("claude-sonnet-4-20250514", "sonnet"), // model-pin-ok: migration input
+            ("claude-opus-5-6", "claude-opus-5-6"), ("claude-opus-5-10", "claude-opus-5-10"),
+            ("claude-fable-5-2", "claude-fable-5-2"), ("my-custom-model", "my-custom-model"),
+        ] {
+            XCTAssertEqual(LLMProviders.resolveModel("claude", overrides: ["claude": saved]), expected)
+        }
+        XCTAssertEqual(LLMProviders.resolveModel("codex", overrides: ["claude": "sonnet"]), "gpt-6.1-sol")
+    }
 }
 
 final class MarkersTests: XCTestCase {
