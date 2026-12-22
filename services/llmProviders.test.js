@@ -107,7 +107,7 @@ test('resolveModel falls back to the pinned default', () => {
 });
 
 test('resolveModel honours an override', () => {
-  assert.strictEqual(resolveModel('claude', { claude: 'claude-sonnet-5-5' }), 'claude-sonnet-5-5');
+  assert.strictEqual(resolveModel('claude', { claude: 'claude-sonnet-5-6' }), 'claude-sonnet-5-6');
   // An override for one provider must not leak into another.
   assert.strictEqual(resolveModel('codex', { claude: 'claude-sonnet-5' }), PROVIDERS.codex.defaultModel);
 });
@@ -116,8 +116,13 @@ test('resolveModel moves a saved retired model to its current tier', () => {
   assert.strictEqual(resolveModel('codex', { codex: 'gpt-5.5' }), 'gpt-6.2-sol'); // model-pin-ok: migration input
   assert.strictEqual(resolveModel('codex', { codex: 'gpt-5.4-mini' }), 'gpt-6-luna'); // model-pin-ok: migration input
   assert.strictEqual(resolveModel('codex', { codex: 'gpt-6.1-sol' }), 'gpt-6.1-sol');
-  assert.strictEqual(resolveModel('claude', { claude: 'claude-opus-5' }), 'claude-opus-5-5');
-  assert.strictEqual(resolveModel('claude', { claude: 'claude-sonnet-4-6' }), 'claude-sonnet-5-5'); // model-pin-ok: migration input
+  assert.strictEqual(resolveModel('claude', { claude: 'claude-opus-5' }), 'opus');
+  assert.strictEqual(resolveModel('claude', { claude: 'claude-opus-5-5' }), 'opus');
+  assert.strictEqual(resolveModel('claude', { claude: 'claude-haiku-4-5-20251001' }), 'haiku'); // model-pin-ok: migration input
+  assert.strictEqual(resolveModel('claude', { claude: 'claude-sonnet-4-20250514' }), 'sonnet'); // model-pin-ok: migration input
+  assert.strictEqual(resolveModel('claude', { claude: 'claude-opus-5-10' }), 'claude-opus-5-10');
+  assert.strictEqual(resolveModel('claude', { claude: 'sonnet' }), 'sonnet');
+  assert.strictEqual(resolveModel('claude', { claude: 'claude-sonnet-4-6' }), 'sonnet'); // model-pin-ok: migration input
   assert.strictEqual(resolveModel('claude', { claude: 'claude-fable-5-2' }), 'claude-fable-5-2');
   assert.strictEqual(resolveModel('ollama', { ollama: 'qwen3.5:4b' }), 'qwen3.5:4b');
 });

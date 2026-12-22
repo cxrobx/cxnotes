@@ -18,9 +18,10 @@
  * `local` never leaves the machine. The UI shows this, and it is why
  * `strict` exists (see resolveProviderOrder).
  *
- * `defaultModel` — pinned so summary quality does not drift with a CLI upgrade.
- * Both CLIs run against a minimal/isolated config, so without an explicit model
- * flag each silently falls back to whatever its own default happens to be.
+ * `defaultModel` — always passed explicitly. Both CLIs run against a
+ * minimal/isolated config, so without a model flag each silently falls back to
+ * whatever its own default happens to be. Codex is pinned to an exact model.
+ * Claude names a tier, which the CLI resolves to the newest release it knows.
  * A user override is honoured; empty means "use this".
  */
 const PROVIDERS = Object.freeze({
@@ -38,7 +39,7 @@ const PROVIDERS = Object.freeze({
     label: 'Claude',
     bin: 'claude',
     kind: 'subscription',
-    defaultModel: 'claude-opus-5-5',
+    defaultModel: 'opus',
     install: 'npm install -g @anthropic-ai/claude-code',
   }),
   ollama: Object.freeze({
@@ -165,12 +166,11 @@ function currentModelId(model) {
     if (m.includes('terra')) return 'gpt-6.1-terra';
     return 'gpt-6.2-sol';
   }
-  for (const [family, current] of [
-    ['claude-haiku-', 'claude-haiku-5-5'],
-    ['claude-sonnet-', 'claude-sonnet-5-5'],
-    ['claude-opus-', 'claude-opus-5-5'],
-  ]) {
-    if (m.startsWith(family) && !m.startsWith(current)) return current;
+  // Claude ids up to 5.5 become their tier's alias; newer ids run as written.
+  const claude = m.match(/^claude-(haiku|sonnet|opus)-(\d+)(?:-(\d{1,2}))?(?!\d)/);
+  if (claude) {
+    const [, tier, major, minor = '0'] = claude;
+    if (Number(major) < 5 || (Number(major) === 5 && Number(minor) <= 5)) return tier;
   }
   return m;
 }
