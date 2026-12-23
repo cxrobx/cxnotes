@@ -44,6 +44,17 @@
  *   - resolve cxmail's mixed timestamps (UTC `Z` vs. floating wall-time via the
  *     ICS `TZID`, DST-correct).
  *
+ * GOOGLE CALENDAR (2026-11-30): cxmail also syncs Google Calendar into
+ * `gcal_events`. Meetings made there with no emailed invite exist ONLY in that
+ * table, so they are read too (a second read-only query mapped onto the invite
+ * columns; a missing table or failed read leaves the invite result unchanged).
+ * Google is the calendar of record: an invite whose uid Google also has is
+ * dropped; Google rows group per instance (uid + start minute, because every
+ * instance of a recurring meeting shares the uid); and they are NOT
+ * meetingWorthy by provenance (that calendar also holds flights and stays), so
+ * they keep the >=2-attendee rule unless a join link is present. Mirrors the
+ * Swift `CxmailCalendarSource` exactly.
+ *
  * Errors never throw — missing DB, sqlite failure, or JSON parse failure surface
  * as typed results so the suggester loop degrades gracefully.
  *
@@ -51,6 +62,7 @@
  */
 
 const os = require('os');
+const { extractJoinUrl } = require('../meetingTemplate');
 const path = require('path');
 const fs = require('fs');
 
@@ -75,6 +87,56 @@ const MAX_NOTES_CHARS = 2000; // cap the description we carry into the skeleton
 const COLUMNS =
   'id, event_uid, summary, description, location, dtstart, dtend, organizer_name, organizer_email, ' +
   'status, method, rsvp_status, source, confidence, raw_ics, created_at';
+
+/**
+ * cxmail's Google Calendar rows mapped onto the invite columns. Cancelled rows
+ * are fetched so they can retire the invite rows of the same meeting; a Meet
+ * link stands in for an empty location so the join URL is found.
+ */
+function gcalSql({ withinOneDay }) {
+  return (
+    "SELECT 'gcal-' || id AS id, ical_uid AS event_uid, summary, description, " +
+    "coalesce(nullif(location, ''), hangout_link) AS location, dtstart, dtend, organizer_name, organizer_email, " +
+    "upper(coalesce(status, '')) AS status, NULL AS method, self_response_status AS rsvp_status, " +
+    "'gcal' AS source, 1 AS confidence, NULL AS raw_ics, coalesce(updated, created_at) AS created_at, " +
+    'attendees_json FROM gcal_events ' +
+    "WHERE datetime(dtstart) >= datetime('now', '-1 day') " +
+    (withinOneDay ? "AND datetime(dtstart) <= datetime('now', '+1 day') " : '') +
+    'ORDER BY dtstart ASC LIMIT 300;'
+  );
+}
+
+/**
+ * Google Calendar's `attendees_json`: [{email, displayName?, responseStatus,
+ * self?, organizer?, resource?}]. Unlike an ICS it says which attendee is the
+ * user (`self`). Rooms (`resource`) are not people.
+ */
+function parseGcalAttendees(json) {
+  if (typeof json !== 'string' || !json) return [];
+  let list;
+  try {
+    list = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const a of list) {
+    if (!a || typeof a !== 'object' || a.resource === true) continue;
+    const email = typeof a.email === 'string' ? a.email.trim() : '';
+    let name = typeof a.displayName === 'string' ? a.displayName.trim() : '';
+    if (!name && email.includes('@')) name = email.split('@')[0];
+    if (!name && !email) continue;
+    out.push({
+      name,
+      email,
+      role: a.organizer === true ? 'organizer' : '',
+      status: (typeof a.responseStatus === 'string' ? a.responseStatus : 'unknown').toLowerCase(),
+      isCurrentUser: a.self === true,
+    });
+  }
+  return out;
+}
 
 /** A bare date (YYYY-MM-DD, no time) is an all-day event. */
 function isDateOnly(s) {
@@ -428,10 +490,14 @@ class CxmailCalendarSource {
    */
   _normalizeRows(rows) {
     if (!Array.isArray(rows)) return [];
+    const isGcal = (row) => row.source === 'gcal';
+    // Google is the record for any uid it has (reschedule, roster, cancellation).
+    const gcalUids = new Set(rows.filter(isGcal).map((r) => r.event_uid).filter(Boolean));
 
     // 1. Resolve + filter
     const resolved = [];
     for (const row of rows) {
+      if (!isGcal(row) && row.event_uid && gcalUids.has(row.event_uid)) continue;
       const status = String(row.status || '').toUpperCase();
       const method = String(row.method || '').toUpperCase();
       if (status === 'CANCELLED' || method === 'CANCEL') continue;
@@ -444,10 +510,17 @@ class CxmailCalendarSource {
     // 2. Group by dedup key; newest created_at wins the "best"/winner slot.
     const groups = new Map();
     for (const r of resolved) {
-      const key = this._dedupKey(r.row, r.start.getTime());
+      let key = this._dedupKey(r.row, r.start.getTime());
+      let fingerprintKey = null;
+      if (isGcal(r.row)) {
+        // Per instance; the fingerprint keeps the bare uid so an invite and its
+        // Google twin dismiss as one (invariant #8).
+        fingerprintKey = key;
+        key = `gcal|${key}|${Math.floor(r.start.getTime() / 60000)}`;
+      }
       const g = groups.get(key);
       if (!g) {
-        groups.set(key, { key, winner: r, all: [r] });
+        groups.set(key, { key, fingerprintKey, winner: r, all: [r] });
       } else {
         g.all.push(r);
         if (String(r.row.created_at || '') > String(g.winner.row.created_at || '')) {
@@ -463,7 +536,7 @@ class CxmailCalendarSource {
   }
 
   /** Build the CXNotes event shape for one dedup group. */
-  _buildEvent({ key, winner, all }) {
+  _buildEvent({ key, fingerprintKey, winner, all }) {
     const winnerRow = winner.row;
     const startDate = winner.start;
     const allDay = isDateOnly(winnerRow.dtstart);
@@ -491,7 +564,7 @@ class CxmailCalendarSource {
     const attendees = [];
     const seen = new Set();
     for (const r of all) {
-      for (const a of parseIcsAttendees(r.row.raw_ics)) {
+      for (const a of [...parseIcsAttendees(r.row.raw_ics), ...parseGcalAttendees(r.row.attendees_json)]) {
         const dedup = a.email ? a.email.toLowerCase() : `name:${a.name.toLowerCase()}`;
         if (seen.has(dedup)) continue;
         seen.add(dedup);
@@ -500,11 +573,11 @@ class CxmailCalendarSource {
     }
 
     const startISO = startDate.toISOString();
-    return {
+    const event = {
       id: `cxmail-${winnerRow.id}`,
       // Per-group (not per-row): dedup means one event per UID-group, so the
       // fingerprint keys on the dedup key + the winner's resolved start.
-      occurrenceFingerprint: `cxmail:${key}:${startISO}`,
+      occurrenceFingerprint: `cxmail:${fingerprintKey || key}:${startISO}`,
       title: cleanTitle(winnerRow.summary),
       startTime: startISO,
       endTime: endDate.toISOString(),
@@ -523,6 +596,23 @@ class CxmailCalendarSource {
       cxmailSource: winnerRow.source,
       confidence: typeof winnerRow.confidence === 'number' ? winnerRow.confidence : null,
     };
+    // An emailed invite is a meeting by provenance; a Google row is not (flights,
+    // stays). It keeps the >=2-attendee rule unless a join link says it is a call.
+    if (winnerRow.source === 'gcal') event.meetingWorthy = extractJoinUrl(event) != null;
+    return event;
+  }
+
+  /**
+   * Invite rows plus Google Calendar rows. The Google table is newer than the
+   * invite table: its absence (an older cxmail) or a failed read leaves the
+   * invite result exactly as before.
+   */
+  async _fetchRows(inviteSql, { withinOneDay }) {
+    const invites = await this._runQuery(inviteSql);
+    if (invites.error) return invites;
+    const gcal = await this._runQuery(gcalSql({ withinOneDay }));
+    if (gcal.error) return invites;
+    return { rows: [...invites.rows, ...gcal.rows] };
   }
 
   /**
@@ -540,7 +630,7 @@ class CxmailCalendarSource {
       "AND datetime(dtstart) >= datetime('now', '-1 day') " +
       'ORDER BY dtstart ASC LIMIT 100;';
 
-    const res = await this._runQuery(sql);
+    const res = await this._fetchRows(sql, { withinOneDay: false });
     if (res.error) return { events: [], error: res.error };
 
     const now = this._now();
@@ -565,7 +655,7 @@ class CxmailCalendarSource {
       "AND datetime(dtstart) <= datetime('now', '+1 day') " +
       'ORDER BY dtstart ASC LIMIT 100;';
 
-    const res = await this._runQuery(sql);
+    const res = await this._fetchRows(sql, { withinOneDay: true });
     if (res.error) return { event: null, error: res.error };
 
     const now = this._now();
@@ -589,6 +679,8 @@ module.exports = {
   DEFAULT_MIN_CONFIDENCE,
   // Exported for unit tests of the pure helpers.
   parseIcsAttendees,
+  parseGcalAttendees,
+  gcalSql,
   parseCxmailDate,
   resolveEventTime,
   cleanTitle,

@@ -58,29 +58,24 @@ blank
 #
 # Which makes this build step load-bearing rather than optional: without the
 # binary there is nothing left to fall back TO, and recording refuses to start.
-# `npm run build` gets here via prebuild, but `npm start` does not, so a
-# from-source install that skipped this had no working capture at all.
-#
-# Mirrors package.json's `build:sck`. Kept in step with it by hand, the same
-# way the calendar-helper block below mirrors `build:calendar`.
+# The capture helpers are no longer separate binaries: ScreenCaptureKit system
+# audio, slides, the call tap and EventKit are all folded into the native app
+# (macos/, CXNotesCapture). So this step builds the app itself. Without it
+# there is no capture at all, and recording refuses to start (invariant #1).
+# Signing and the .app bundle come from scripts/build-native-app.sh.
 
-SCK_HELPER_DIR="native/sck-audio-capture"
-SCK_HELPER_BINARY="$SCK_HELPER_DIR/.build/release/sck-audio-capture"
+NATIVE_APP_DIR="macos"
 
-step "🔨" "Building sck-audio-capture (system audio via ScreenCaptureKit)..."
-if [ ! -d "$SCK_HELPER_DIR" ]; then
-  warn "$SCK_HELPER_DIR/ not found"
+step "🔨" "Building the CXNotes native app (system audio via ScreenCaptureKit)..."
+if [ ! -d "$NATIVE_APP_DIR" ]; then
+  warn "$NATIVE_APP_DIR/ not found"
 elif ! has swift; then
-  warn "swift not available — install Xcode Command Line Tools to build sck-audio-capture"
+  warn "swift not available — install Xcode Command Line Tools to build the app (it records system audio)"
 else
-  ( cd "$SCK_HELPER_DIR" && swift build -c release \
-    && codesign -f -s - \
-      --identifier com.christopherrobinson.sck-audio-capture .build/release/sck-audio-capture )
-
-  if [ -f "$SCK_HELPER_BINARY" ]; then
-    ok "sck-audio-capture built and signed"
+  if swift build -c release --package-path "$NATIVE_APP_DIR" --product CXNotes; then
+    ok "CXNotes native app built (bundle and sign it with scripts/build-native-app.sh)"
   else
-    warn "sck-audio-capture build did not produce a binary — system audio will not record"
+    warn "the native app did not build — system audio will not record"
   fi
 fi
 blank
@@ -162,39 +157,9 @@ else
   ok "Model installed"
 fi
 
-# Keep the repo copy too, so `npm start` works without touching Application
-# Support and the standalone scripts behave as before.
+# Keep the repo copy too, so the standalone scripts behave as before.
 if [ ! -f "models/ggml-base.en.bin" ]; then
   cp "$WHISPER_MODEL" models/
-fi
-blank
-
-# ── calendar-helper: the EventKit CLI ────────────────────────────────────────
-#
-# Signed with an explicit identifier because macOS keys the Calendar permission
-# grant to the binary's code signature — an unsigned or differently-signed
-# helper is a different file to TCC and re-prompts (gotcha #7).
-
-CALENDAR_HELPER_DIR="native/calendar-helper"
-CALENDAR_HELPER_BINARY="$CALENDAR_HELPER_DIR/.build/release/calendar-helper"
-
-step "🔨" "Building calendar-helper (EventKit CLI)..."
-if [ ! -d "$CALENDAR_HELPER_DIR" ]; then
-  warn "$CALENDAR_HELPER_DIR/ not found"
-elif ! has swift; then
-  warn "swift not available — install Xcode Command Line Tools to build calendar-helper"
-else
-  ( cd "$CALENDAR_HELPER_DIR" && swift build -c release \
-      -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
-      -Xlinker "$PWD/Info.plist" \
-    && codesign -f -s - --entitlements CalendarHelper.entitlements \
-      --identifier com.christopherrobinson.calendar-helper .build/release/calendar-helper )
-
-  if [ -f "$CALENDAR_HELPER_BINARY" ]; then
-    ok "calendar-helper built and signed"
-  else
-    warn "calendar-helper build did not produce a binary"
-  fi
 fi
 blank
 
@@ -237,7 +202,7 @@ echo "  2. Install ONE summarisation CLI (pick per Settings > Notes & filing):"
 echo "       Codex:  npm install -g @openai/codex          (OpenAI subscription)"
 echo "       Claude: npm install -g @anthropic-ai/claude-code  (Anthropic subscription)"
 echo "       Ollama: brew install ollama && ollama pull qwen3.5:4b  (free, fully local)"
-echo "  3. Start it with: npm start"
+echo "  3. Build, install and start it with: scripts/build-and-install.sh"
 echo "  4. The icon appears in the menu bar - click it to record"
 blank
 echo "Something not working? README.md has the troubleshooting section."

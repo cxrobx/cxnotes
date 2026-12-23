@@ -22,8 +22,18 @@ while [ "$(date +%s)" -lt "$END" ]; do
     line="$line $name=$pid:t$threads:${st// /:}"
   done
   sox=$(/usr/bin/pgrep -f 'sox -t coreaudio' | wc -l | tr -d ' ')
-  sck=$(/usr/bin/pgrep -f 'sck-audio-capture' | wc -l | tr -d ' ')
-  echo "$line sox=$sox sck=$sck" >> "$OUT"
+  # System audio is captured INSIDE the app since the native port, so there is
+  # no helper process to count; report the app's threads and whether it holds
+  # a WAV open (i.e. is capturing) instead.
+  app=$(/usr/bin/pgrep -f 'CXNotes.app/Contents/MacOS/CXNotes$' | head -1)
+  if [ -n "$app" ]; then
+    at=$(( $(/bin/ps -M -p "$app" 2>/dev/null | wc -l) - 1 ))
+    wav=$(/usr/sbin/lsof -p "$app" 2>/dev/null | grep -c '\.wav$')
+    appinfo="cxnotes=$app:t$at:wav$wav"
+  else
+    appinfo="cxnotes=down"
+  fi
+  echo "$line sox=$sox $appinfo" >> "$OUT"
   /bin/sync
   sleep 1
 done

@@ -40,10 +40,18 @@ function makeSource({
   available = true,
   minConfidence = 0.7,
   now,
+  // What the Google Calendar query (gcal_events) answers: rows, or { code, stderr }.
+  gcal = [],
+  captureGcalSql,
 } = {}) {
   const out = stdout != null ? stdout : rows != null ? JSON.stringify(rows) : '';
+  const inviteSpawn = fakeSpawn({ code, stdout: out, stderr, captureSql });
+  const gcalSpawn = Array.isArray(gcal)
+    ? fakeSpawn({ stdout: gcal.length ? JSON.stringify(gcal) : '', captureSql: captureGcalSql })
+    : fakeSpawn({ code: gcal.code, stderr: gcal.stderr || '', captureSql: captureGcalSql });
   return new CxmailCalendarSource({
-    spawn: fakeSpawn({ code, stdout: out, stderr, captureSql }),
+    spawn: (bin, args, opts) =>
+      (String(args[args.length - 1]).includes('FROM gcal_events') ? gcalSpawn : inviteSpawn)(bin, args, opts),
     registerProcess: () => {},
     fileExists: () => available,
     getMinConfidence: () => minConfidence,
@@ -556,4 +564,121 @@ test('CANCELLED status / CANCEL method rows are excluded from normalisation', as
   ];
   const { events } = await makeSource({ rows, now: NOW }).getUpcomingEvents({ windowMinutes: 720 });
   assert.equal(events.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Google Calendar (gcal_events) — mirrors the Swift CxmailGcalTests
+// ---------------------------------------------------------------------------
+
+const GNOW = new Date('2026-12-01T13:50:00Z');
+function gcalRow(id, uid, summary, start, end, extra = {}) {
+  return {
+    id: `gcal-${id}`, event_uid: uid, summary, description: '', location: null, dtstart: start, dtend: end,
+    organizer_name: '', organizer_email: '', status: 'CONFIRMED', method: null, rsvp_status: 'accepted',
+    source: 'gcal', confidence: 1, raw_ics: null, created_at: '2026-11-30T10:00:00Z', attendees_json: null, ...extra,
+  };
+}
+
+test('gcal: a Google-only meeting carries its roster (self marked) and Meet link', async () => {
+  const attendees = JSON.stringify([
+    { email: 'me@example.com', responseStatus: 'accepted', self: true, organizer: true },
+    { email: 'ty@example.com', displayName: 'Ty Example', responseStatus: 'accepted' },
+    { email: 'room@resource.example.com', resource: true },
+  ]);
+  const src = makeSource({ rows: [], now: GNOW, gcal: [gcalRow(1, 'abc123@google.com', 'Chris & Ty Meeting',
+    '2026-12-01T14:00:00Z', '2026-12-01T15:00:00Z', { attendees_json: attendees, location: 'https://meet.google.com/abc-defg-hij' })] });
+  const { events, error } = await src.getUpcomingEvents({ windowMinutes: 60 });
+  assert.equal(error, undefined);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].occurrenceFingerprint, 'cxmail:abc123@google.com:2026-12-01T14:00:00.000Z');
+  assert.deepEqual(events[0].attendees.map((a) => a.name), ['me', 'Ty Example']);
+  assert.equal(events[0].attendees[0].isCurrentUser, true);
+  assert.equal(events[0].meetingWorthy, true, 'a join link makes it a call');
+});
+
+test('gcal: Google is the record for an invite it also has (reschedule wins)', async () => {
+  const invite = { id: 7, event_uid: 'uid-1', summary: 'Check In', dtstart: '2026-12-01T14:00:00Z', dtend: '2026-12-01T14:30:00Z',
+    status: 'CONFIRMED', method: 'REQUEST', rsvp_status: 'needs-action', source: 'ics', confidence: null, raw_ics: null,
+    created_at: '2026-11-20 10:00:00' };
+  const src = makeSource({ rows: [invite], now: GNOW,
+    gcal: [gcalRow(2, 'uid-1', 'Check In', '2026-12-01T14:30:00Z', '2026-12-01T15:00:00Z')] });
+  const { events } = await src.getUpcomingEvents({ windowMinutes: 120 });
+  assert.deepEqual(events.map((e) => e.startTime), ['2026-12-01T14:30:00.000Z']);
+});
+
+test('gcal: a Google cancellation retires the invite', async () => {
+  const invite = { id: 7, event_uid: 'uid-2', summary: 'Sync', dtstart: '2026-12-01T14:00:00Z', dtend: '2026-12-01T14:30:00Z',
+    status: 'CONFIRMED', method: 'REQUEST', source: 'ics', created_at: '2026-11-20' };
+  const src = makeSource({ rows: [invite], now: GNOW,
+    gcal: [gcalRow(3, 'uid-2', 'Sync', '2026-12-01T14:00:00Z', '2026-12-01T14:30:00Z', { status: 'CANCELLED' })] });
+  const { events } = await src.getUpcomingEvents({ windowMinutes: 120 });
+  assert.deepEqual(events, []);
+});
+
+test('gcal: recurring instances stay separate; the same meeting on two accounts collapses', async () => {
+  const src = makeSource({ rows: [], now: GNOW, gcal: [
+    gcalRow(4, 'weekly', 'Standup', '2026-12-01T14:00:00Z', '2026-12-01T14:15:00Z'),
+    gcalRow(5, 'weekly', 'Standup', '2026-12-01T14:00:00Z', '2026-12-01T14:15:00Z', { created_at: '2026-11-30T11:00:00Z' }),
+    gcalRow(6, 'weekly', 'Standup', '2026-12-08T14:00:00Z', '2026-12-08T14:15:00Z'),
+  ] });
+  const { events } = await src.getUpcomingEvents({ windowMinutes: 60 * 24 * 10 });
+  assert.deepEqual(events.map((e) => e.startTime), ['2026-12-01T14:00:00.000Z', '2026-12-08T14:00:00.000Z']);
+});
+
+test('gcal: a flight is not a meeting; a one-to-one and a linked call are', async () => {
+  const { passesMeetingFilter } = require('../meetingFilter');
+  const me = { email: 'me@example.com', self: true };
+  const src = makeSource({ rows: [], now: GNOW, gcal: [
+    gcalRow(10, 'flight', 'Flight to Denver', '2026-12-01T14:00:00Z', '2026-12-01T16:00:00Z',
+      { attendees_json: JSON.stringify([me]), location: 'Atlanta ATL' }),
+    gcalRow(11, 'one2one', 'Coffee', '2026-12-01T14:05:00Z', '2026-12-01T14:35:00Z',
+      { attendees_json: JSON.stringify([me, { email: 'x@example.com' }]) }),
+    gcalRow(12, 'solo-call', 'Office hours', '2026-12-01T14:10:00Z', '2026-12-01T15:00:00Z',
+      { attendees_json: JSON.stringify([me]), location: 'https://zoom.us/j/123456789' }),
+  ] });
+  const { events } = await src.getUpcomingEvents({ windowMinutes: 60 * 24 });
+  assert.deepEqual(events.filter((e) => passesMeetingFilter(e)).map((e) => e.title), ['Coffee', 'Office hours']);
+});
+
+test('gcal: a missing table leaves invites exactly as before', async () => {
+  const invite = { id: 8, event_uid: 'uid-3', summary: 'Invite only', dtstart: '2026-12-01T14:00:00Z',
+    dtend: '2026-12-01T14:30:00Z', status: 'CONFIRMED', method: 'REQUEST', source: 'ics', created_at: '2026-11-20' };
+  const src = makeSource({ rows: [invite], now: GNOW, gcal: { code: 1, stderr: 'Error: no such table: gcal_events' } });
+  const { events, error } = await src.getUpcomingEvents({ windowMinutes: 120 });
+  assert.equal(error, undefined);
+  assert.deepEqual(events.map((e) => e.title), ['Invite only']);
+});
+
+test('gcal: the real queries run through /usr/bin/sqlite3 against a cxmail-shaped DB', async (t) => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { spawn, execFileSync } = require('child_process');
+  if (!fs.existsSync('/usr/bin/sqlite3')) return t.skip('no sqlite3');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cxnotes-gcal-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = path.join(dir, 'cxmail.db');
+  const iso = (d) => d.toISOString().replace('.000', '');
+  const s = iso(new Date(Date.now() + 20 * 60000));
+  const e = iso(new Date(Date.now() + 50 * 60000));
+  execFileSync('/usr/bin/sqlite3', [db, `
+    CREATE TABLE calendar_events (id INTEGER PRIMARY KEY, event_uid TEXT, summary TEXT, description TEXT, location TEXT,
+      dtstart TEXT, dtend TEXT, organizer_name TEXT, organizer_email TEXT, status TEXT, method TEXT, rsvp_status TEXT,
+      source TEXT, confidence REAL, raw_ics TEXT, created_at TEXT, dismissed INTEGER DEFAULT 0);
+    CREATE TABLE gcal_events (id INTEGER PRIMARY KEY, ical_uid TEXT, summary TEXT, description TEXT, location TEXT,
+      hangout_link TEXT, dtstart TEXT, dtend TEXT, organizer_name TEXT, organizer_email TEXT, status TEXT,
+      self_response_status TEXT, attendees_json TEXT, updated TEXT, created_at TEXT);
+    INSERT INTO calendar_events (event_uid, summary, dtstart, dtend, status, method, source, created_at)
+      VALUES ('gone', 'Cancelled in Google', '${s}', '${e}', 'CONFIRMED', 'REQUEST', 'ics', '2026-11-01');
+    INSERT INTO gcal_events (ical_uid, summary, dtstart, dtend, status, updated)
+      VALUES ('gone', 'Cancelled in Google', '${s}', '${e}', 'cancelled', '2026-11-30T00:00:00Z');
+    INSERT INTO gcal_events (ical_uid, summary, hangout_link, dtstart, dtend, status, self_response_status, attendees_json, updated)
+      VALUES ('live', 'Google only', 'https://meet.google.com/xyz', '${s}', '${e}', 'confirmed', 'accepted',
+              '[{"email":"a@example.com","self":true},{"email":"b@example.com","displayName":"Bee"}]', '2026-11-30T00:00:00Z');`]);
+  const src = new CxmailCalendarSource({ spawn, registerProcess: () => {}, dbPath: db });
+  const { events, error } = await src.getUpcomingEvents({ windowMinutes: 60 });
+  assert.equal(error, undefined);
+  assert.deepEqual(events.map((ev) => ev.title), ['Google only']);
+  assert.equal(events[0].location, 'https://meet.google.com/xyz');
+  assert.deepEqual(events[0].attendees.map((a) => [a.name, a.isCurrentUser]), [['a', true], ['Bee', false]]);
 });

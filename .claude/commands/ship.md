@@ -1,113 +1,81 @@
 ---
-description: Build, package & install the CXNotes Electron app
+description: Build, sign, install and verify the native CXNotes app
 ---
 
 # Ship CXNotes
 
-Rebuild the Electron menu-bar app (with its native Swift helpers), package a DMG, and install to
-/Applications. Standing rule: always rebuild before relaunching after code changes.
+Build the native Swift menu-bar app (`macos/`), bundle and sign it, install it
+to /Applications and verify it the way a user launches it. Standing rule: always
+rebuild before relaunching after code changes.
 
-**Working directory: the repository root.**
+**Working directory: the repository root.** Not `~/Projects/notes4chris`, the
+archived pre-2026-08-07 tree; `git remote -v` should say `cxrobx/cxnotes`.
 
-⚠️ Not `~/Projects/notes4chris`. That is the archived pre-2026-08-07 tree (`cxrobx/cxnotes-legacy`),
-it still contains a complete, buildable copy of this app, and this file pointed at it until
-2026-08-17. Building there succeeds — it just silently ships code from before the repo was rebuilt.
-Confirm you are in the right tree before step 1; `git remote -v` should say `cxrobx/cxnotes`.
-
-`npm run build` runs `prebuild` → `build:native` first, which `swift build -c release` + codesigns
-every native helper (`sck-audio-capture`, `sck-slide-capture`, `call-audio-tap`, `calendar-helper`), then `electron-builder` produces the
-DMG + zip in `dist/`. Requires Xcode/Swift toolchain and a prior `whisper.cpp` build (`./setup.sh`).
+`scripts/build-and-install.sh` does steps 0–6 in one go. Run the steps by hand
+when one fails, or when you need to report each.
 
 ## Steps
 
-Run in order. Stop and report if any step fails.
-
-0. **Check nothing is recording.** Step 1 kills the app, and killing it mid-meeting destroys a
-   recording that cannot be taken again. This is the one step with an irreversible failure mode.
+0. **Check nothing is recording.** Replacing the app mid-meeting destroys a
+   recording that cannot be taken again — the one irreversible step.
    ```bash
-   ps aux | grep -v grep | grep -E 'sox -t coreaudio|sck-audio-capture|call-audio-tap'   # expect NO output
+   ps aux | grep -v grep | grep -E 'sox -t coreaudio'   # expect NO output
    ```
-   Any output means a recording is in flight — **stop and ask** before going further.
+   Any output means a recording is in flight: **stop and ask**.
 
-1. **Quit the running app + clear orphaned recorders** (gotcha #4 — orphaned `sox` starves the mic):
+1. **Test**, then **build + sign**:
    ```bash
-   osascript -e 'tell application "CXNotes" to quit' 2>/dev/null || true
-   sleep 2
-   pkill -f "CXNotes.app/Contents/MacOS/CXNotes" 2>/dev/null || true
-   pkill -f "electron \." 2>/dev/null || true
-   pkill -9 sox 2>/dev/null || true
-   sleep 1
+   swift test --package-path macos
+   npm test
+   scripts/build-native-app.sh          # → macos/dist/CXNotes.app
    ```
-   Ask it to quit before killing it: `before-quit` is what drains the app's child processes
-   (invariant #21), and a SIGTERM that skips it re-creates the orphans step 0 just checked for.
-   The patterns are anchored to the real binary paths on purpose — a bare `pkill -f CXNotes`
-   matches the full command line of *any* process, including the shell running this command.
+   The identity is the first "Developer ID Application" in the keychain unless
+   `CXNOTES_SIGN_IDENTITY` is set. Keep it stable: every TCC grant (Microphone,
+   Screen Recording, System Audio Recording, Calendar) is keyed to it.
 
-2. **Build + package** (clean `dist/` first so the DMG is fresh):
+2. **Check the bundle** before installing it:
    ```bash
-   rm -rf dist/ && npm run build
+   codesign --verify --strict --verbose=1 macos/dist/CXNotes.app
+   codesign -d --entitlements - macos/dist/CXNotes.app 2>/dev/null | grep -E 'audio-input|calendars'
+   for k in LSUIElement NSMicrophoneUsageDescription NSScreenCaptureUsageDescription \
+            NSAudioCaptureUsageDescription NSCalendarsUsageDescription NSCalendarsFullAccessUsageDescription; do
+     /usr/libexec/PlistBuddy -c "Print :$k" macos/dist/CXNotes.app/Contents/Info.plist >/dev/null || echo "MISSING $k"
+   done
    ```
+   A missing `NSAudioCaptureUsageDescription` makes the call tap record zeros
+   with no prompt and no error (gotcha #24).
 
-3. **Install the built app** — derive the version so the DMG/volume names stay correct across bumps:
+3. **Quit the running app gracefully** — quitting is what drains its children
+   and finalises a live WAV (invariant #21):
    ```bash
-   VERSION="$(node -p "require('./package.json').version")"
-   DMG="dist/CXNotes-${VERSION}-arm64.dmg"
-   VOL="/Volumes/CXNotes ${VERSION}-arm64"
-   hdiutil attach "$DMG" -nobrowse -quiet
-   rm -rf "/Applications/CXNotes.app"
-   cp -R "${VOL}/CXNotes.app" /Applications/
-   hdiutil detach "$VOL" -quiet
+   osascript -e 'tell application id "com.christopherrobinson.cxnotes" to quit' 2>/dev/null || true
+   while pgrep -f '/Applications/CXNotes.app/Contents/MacOS/CXNotes' >/dev/null; do sleep 0.2; done
+   pkill -9 sox 2>/dev/null || true      # orphans from a crash (gotcha #4)
    ```
 
-4. **Check what actually got packaged.** The `build.files` glob is `**/*` with a short exclusion
-   list, so anything new at the repo root ships unless it is named there.
+4. **Install**:
    ```bash
-   ls -lh /Applications/CXNotes.app/Contents/Resources/app.asar | awk '{print $5}'   # expect ~14M
-   npx --yes asar list /Applications/CXNotes.app/Contents/Resources/app.asar | grep -E '<a module you just changed>'
-   ```
-   A figure far above ~14 MB means something large was swept in. Found 2026-08-17: `.claude/worktrees/`
-   (a 548 MB checkout of an old branch) was being packaged into every build — **587 MB of asar, 93%
-   of it junk**, plus a stale duplicate of the whole source tree inside the app. It hid for a long
-   time because the blanket `!**/*.md` already excluded the rules docs, leaving only worktree `.js`
-   that nothing loads and nobody would see without listing the asar. `!.claude` is excluded now; the
-   general lesson is that this glob fails open, so check the size rather than assuming.
-
-   Also confirm the modules you changed are present — the point of shipping is that your code is
-   in there, and an over-eager exclusion is as easy to write as a missing one.
-
-5. **Relaunch**:
-   ```bash
-   open -a CXNotes
+   rm -rf /Applications/CXNotes.app && ditto macos/dist/CXNotes.app /Applications/CXNotes.app
    ```
 
-6. **Verify beyond the build.** It is a menu-bar app (LSUIElement, no dock icon), so check the
-   process is alive, the menu-bar item exists, and no `sox` orphans linger:
+5. **Verify the way a Dock launch sees the world** (gotcha #14). A terminal
+   launch passes your shell's PATH through and proves nothing:
    ```bash
-   pgrep -f "CXNotes.app/Contents/MacOS/CXNotes" >/dev/null && echo "app running" || echo "APP NOT RUNNING"
-   ps aux | grep -v grep | grep -c 'sox -t coreaudio'   # expect 0 when idle
-   osascript -e 'tell application "System Events" to tell process "CXNotes" to count of menu bar items of menu bar 2'
+   env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" \
+     /Applications/CXNotes.app/Contents/MacOS/CXNotes --check-dependencies
    ```
-   First launch after a re-signed native `calendar-helper` may re-prompt for Calendar access
-   (gotcha #7 — TCC keys on the helper's code signature).
+   Every line should read OK: sox, system audio, transcription, AI summary, mic.
 
-7. **Verify the way a real user launches it** (gotcha #14). `open -a CXNotes` run from a terminal
-   passes the calling shell's environment to the app, so the app you just tested had a full
-   developer PATH and **a passing step 6 says nothing about what anyone else gets**. That is exactly
-   how the missing-dependency bug reached two other Macs. Reproduce a Finder/Dock launch:
+6. **Relaunch and check it is alive**:
    ```bash
-   osascript -e 'tell application "CXNotes" to quit' 2>/dev/null; sleep 2
-   LOG=$(mktemp /tmp/cxnotes-dock-XXXX.log)
-   (env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" \
-     /Applications/CXNotes.app/Contents/MacOS/CXNotes > "$LOG" 2>&1 &)
-   sleep 20
-   sed -n '/Checking Dependencies/,/^====/p' "$LOG"
-   pkill -f "/Applications/CXNotes.app/Contents/MacOS/CXNotes"; sleep 2
-   open -a CXNotes            # leave it running normally
+   open /Applications/CXNotes.app; sleep 3
+   pgrep -f '/Applications/CXNotes.app/Contents/MacOS/CXNotes' >/dev/null && echo "app running"
+   ps aux | grep -v grep | grep -c 'sox -t coreaudio'     # expect 0 when idle
+   tail -20 ~/Library/Logs/CXNotes/cxnotes.log
+   /Applications/CXNotes.app/Contents/MacOS/CXNotes --sck-audio-capture --check   # SCK permitted?
    ```
-   Background it to a log rather than piping — the app never exits, so a pipe into `sed` hangs
-   forever. Every line of the summary should read OK: sox, system audio, transcription, ai summary,
-   mic. (Transcription is OK when either backend is — Parakeet via uv, or whisper.cpp.)
-   Anything reported missing here is missing for real users even though it resolves fine in your shell.
+   The first launch of a newly signed build may re-ask for Screen Recording,
+   Microphone and Calendar (TCC keys on the signature, gotcha #7).
 
-Report: the packaged version, the asar size, whether the app process is running, the `sox` orphan
-count, and whether the dependency summary passed under the minimal Dock PATH.
+Report: the version, the signing identity, whether the app is running, the sox
+orphan count, and whether the dependency check passed under the bare PATH.

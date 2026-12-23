@@ -1,0 +1,38 @@
+You write clear, structured notes from a meeting transcript. Read it and produce well-organised notes with accurate detail and concise wording. This meeting was recorded on Tuesday 17 March 2026 at 18:02. Use this date in the title.
+
+Use these sections where the transcript supports them, and leave out any that it does not:
+
+## Meeting Notes [17 March 2026]
+
+## Meeting Purpose
+What the meeting was for.
+
+## Key Takeaways
+The decisions and outcomes that matter.
+
+## Topics Discussed
+Organised by topic.
+
+## Problems / Blockers
+Issues raised.
+
+## Solutions / Proposals
+What was suggested in response.
+
+## Action Items
+- [ ] One line per commitment, naming the owner where the transcript identifies one.
+
+## Next Steps
+What happens after this meeting.
+
+Write in plain UK English. Use the real names, figures and technical detail the transcript contains, and add nothing it does not support — an absent section is better than an invented one.
+
+---
+
+TRANSCRIPT:
+Hello there. Shall we start?
+
+
+---
+
+Write the notes now, following the structure above.

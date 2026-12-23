@@ -13,20 +13,20 @@
 
 const path = require('path');
 const { createCalendarSource, helperExists } = require('./calendarFactory');
-const { resolveCalendarHelperPath, getPreparedDir, INSTALLED_HELPER_PATH } = require('../shared/paths');
+const { resolveCalendarHelper, getPreparedDir, INSTALLED_APP_EXECUTABLE } = require('../shared/paths');
 
 async function main() {
   const repoRoot = path.resolve(__dirname, '..');
   console.log('cxnotes-calendar — MCP doctor\n');
 
-  const helperPath = resolveCalendarHelperPath({ repoRoot, preferInstalled: true });
-  console.log(`Helper path:   ${helperPath}`);
-  console.log(`Installed app: ${helperExists(INSTALLED_HELPER_PATH) ? 'present (preferred — signed)' : 'absent'}`);
+  const { command: helperPath, prefixArgs } = resolveCalendarHelper({ repoRoot, preferInstalled: true });
+  console.log(`Helper:        ${[helperPath, ...prefixArgs].join(' ')}`);
+  console.log(`Installed app: ${helperExists(INSTALLED_APP_EXECUTABLE) ? 'present (preferred — signed)' : 'absent'}`);
   console.log(`Handoff dir:   ${getPreparedDir()}\n`);
 
   if (!helperExists(helperPath)) {
     console.log('✗ calendar-helper not found.');
-    console.log('  Fix: npm run build:calendar');
+    console.log('  Fix: scripts/build-and-install.sh (installs the native app)');
     process.exit(1);
   }
 
@@ -35,13 +35,14 @@ async function main() {
     ({ source } = createCalendarSource({ repoRoot, wireSignals: false }));
   } catch (err) {
     console.log(`✗ ${err.message}`);
-    console.log(`  Fix: ${err.fix || 'npm run build:calendar'}`);
+    console.log(`  Fix: ${err.fix || 'scripts/build-and-install.sh'}`);
     process.exit(1);
   }
 
   console.log('Requesting Calendar access (this may surface the macOS prompt)…');
   const state = await source.ensurePermission();
-  console.log(`Permission state: ${state}\n`);
+  console.log(`Permission state: ${state}`);
+  console.log(`Active source:    ${source.getActiveLabel ? source.getActiveLabel() : 'macos'}\n`);
 
   if (state === 'granted') {
     // Smoke-test a real query so the doctor proves end-to-end readiness.

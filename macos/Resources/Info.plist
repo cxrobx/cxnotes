@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en-GB</string>
+  <key>CFBundleDisplayName</key>
+  <string>CXNotes</string>
+  <key>CFBundleExecutable</key>
+  <string>CXNotes</string>
+  <key>CFBundleIconFile</key>
+  <string>icon</string>
+  <!-- Same identifier as the Electron build, so the login item, the
+       Developer-ID designated requirement and therefore the existing TCC grants
+       line up with the app being replaced. -->
+  <key>CFBundleIdentifier</key>
+  <string>com.christopherrobinson.cxnotes</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>CXNotes</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__VERSION__</string>
+  <key>CFBundleVersion</key>
+  <string>__BUILD__</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>CXNotes needs microphone access to record your voice during meetings.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>CXNotes needs Screen Recording permission to capture system audio during meetings.</string>
+  <!-- Without this key a Core Audio process tap returns zeros with no error and
+       no prompt (gotcha #24). -->
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>CXNotes records the other side of phone and FaceTime calls, which macOS plays itself. It listens only while a call is playing.</string>
+  <!-- Both keys: without the macOS 14 full-access string the prompt never fires (gotcha #7). -->
+  <key>NSCalendarsUsageDescription</key>
+  <string>CXNotes reads your calendar to suggest note-taking before meetings start and enrich the in-meeting banner with title, attendees, and agenda.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>CXNotes reads your calendar to suggest note-taking before meetings start and enrich the in-meeting banner with title, attendees, and agenda.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>CXNotes asks Obsidian and your text editor to open the notes it writes.</string>
+</dict>
+</plist>

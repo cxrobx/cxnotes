@@ -31,17 +31,11 @@ const RULES = [
   [/(?<!-)\bbehavior\b/i, 'behaviour'],
 ];
 
-const SCAN_DIRS = ['services', 'mcp', 'shared', 'renderer'];
+const SCAN_DIRS = ['services', 'mcp', 'shared', 'macos/Sources', 'macos/Tests'];
 const SCAN_FILES = [
-  'main.js',
-  'preload.js',
-  'preload-meeting-banner.js',
-  'preload-prerecord.js',
-  'preload-silence-prompt.js',
-  'preload-filing-prompt.js',
   'summarise-only.js',
 ];
-const EXTS = new Set(['.js', '.html']);
+const EXTS = new Set(['.js', '.html', '.swift']);
 
 function gatherFiles() {
   const files = [];
@@ -59,7 +53,7 @@ function gatherFiles() {
     for (const e of entries) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (!/node_modules/.test(p)) walk(p);
+        if (!/node_modules|\/\.build/.test(p)) walk(p);
       } else if (EXTS.has(path.extname(e.name))) {
         files.push(p);
       }
