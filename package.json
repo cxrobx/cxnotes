@@ -1,6 +1,6 @@
 {
   "name": "cxnotes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Privacy-focused dual-track meeting recorder (native Swift app in macos/) with on-device transcription and speaker-aware summarisation. The Node side is the standalone MCP server and the Watch receiver.",
   "scripts": {
     "app:build": "scripts/build-native-app.sh",

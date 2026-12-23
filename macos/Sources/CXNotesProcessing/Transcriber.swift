@@ -74,11 +74,18 @@ public struct Transcriber: Sendable {
     }
 
     /// The repo root derived from this source file, for dev-only candidates
-    /// (last in every list — a packaged app never has them).
-    public static func defaultDevRepoDir(file: String = #filePath) -> String? {
-        var dir = file
+    /// (last in every list). Debug builds only: a release build must not carry
+    /// the path it was built in. That path would be in a public download, and
+    /// the app would look for programs to run there, which is unsafe when the
+    /// build folder was somewhere anyone can write, such as /private/tmp.
+    public static func defaultDevRepoDir() -> String? {
+        #if DEBUG
+        var dir = #filePath
         for _ in 0..<4 { dir = dir.deletingLastPathComponent } // Sources/CXNotesProcessing/x.swift → macos → repo
         return dir.isEmpty ? nil : dir
+        #else
+        return nil
+        #endif
     }
 
     // MARK: Locating binaries and models

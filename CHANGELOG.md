@@ -4,8 +4,11 @@ All notable changes to CXNotes will be documented in this file.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+
 ### Fixed
 - 2026-12-23: **Auto-stop on silence works in real recordings.** It could never fire: sox writes the mic in 8192-byte blocks (256 ms) and the level poll is 150 ms, so about two polls in five saw no growth, read as `unknown` and restarted the silence count. The longest streak it ever counted was 0.15 s of the 5 minutes, and one forgotten recording ran for 27 hours. A track now stays `live` for 3 s between writes. The tests missed it because they grew both files on every poll; `testRealWriteTimingTriggersAtFiveMinutes` uses the real block size and poll interval.
+- 2026-12-23: **A release build no longer carries the folder it was built in**, or looks there for programs to run. Dev lookups are debug-only (`defaultDevRepoDir`).
 
 ### Changed
 - 2026-12-23: **"Silence" now means nobody is speaking.** A track that is loud enough is also checked every 4 s with macOS's on-device sound classifier (`SpeechDetector`, SoundAnalysis), so typing, a fan or music after the meeting no longer holds the recording open. If the classifier cannot answer, the loudness test decides, as before.
@@ -13,9 +16,12 @@ All notable changes to CXNotes will be documented in this file.
 
 ### Added
 - 2026-12-23: **A 3-hour backstop.** However the audio is judged, a recording that reaches 3 hours asks whether to go on and stops 60 s later without an answer. "Keep recording" asks again 3 hours later. The auto-stop setting switches both off.
+- 2026-10-01: **Launch on startup**, enabled by default for the installed macOS app. CXNotes registers as a native login item and opens in the menu bar after sign-in. Settings → General offers an on/off switch, reports pending macOS approval, and reflects changes made in System Settings. Development builds never register Electron itself.
 
 ### Changed
 - 2026-11-30: **CXNotes is a native Swift app; Electron is gone.** `macos/` is a SwiftPM package (macOS 13+, AppKit `NSStatusItem` + `NSPanel`s, SwiftUI views) that ports every module function by function with its tests (748 XCTest cases): `CXNotesKit` (paths, settings, binary resolution, process registry, WAV, vault, providers, markers), `CXNotesCapture` (the four helper executables — ScreenCaptureKit audio, slide keyframes, the `avconferenced` call tap, EventKit — folded in-process with their exact arguments, output lines and exit codes, and still reachable as `CXNotes --sck-audio-capture --check`, `--sck-slide-capture --probe`, `--call-audio-tap --request-access`, `--calendar-helper …`), `CXNotesRecording`, `CXNotesProcessing`, `CXNotesFiling` and `CXNotesApp` (the coordinator that was `main.js`, the menu-bar panel, the four prompts and the settings window). Settings stay in the same electron-store `config.json`, read and written as-is, so `vaultProfile`, `vaultFilingRules` and everything else carry over untouched. `scripts/build-native-app.sh` builds and signs `macos/dist/CXNotes.app`; `scripts/build-and-install.sh` refuses to run mid-recording, installs it and checks dependencies under launchd's bare PATH. The MCP server stays Node and now queries the calendar through the installed app (`--calendar-helper`), so it rides the app's own Calendar grant. The Watch receiver stays Node, with the JS processing modules it imports. Trade-off: the helpers' process isolation is gone (each runs on its own streams and queues and reports rather than throws; `SubprocessCaptureHelpers` can restore isolation per helper). See `docs/architecture.md` → *JS → Swift map*.
+
+## Already in the 1.0.0 download (2026-10-18)
 
 ### Changed
 - 2026-09-30: **Licensed under the Business Source License 1.1 (personal and internal use; Apache-2.0 from 2030-09-30), and nothing about one person's vault is in the code any more.** The filing rules, the folder and content category codes, the user's own names and the auto-discovery folders were literals in `services/noteFiler.js` and `services/summariser.js`. They now come from two settings, `vaultFilingRules` and the new `vaultProfile` (`services/vaultProfile.js`), and both are empty on a fresh install: notes are named without a category and filed by the LLM tier, the Inbox or the catch-all. `summarise-only.js` and `scripts/file-root-notes.js` read the same settings, so a script files and names a note the way the app would. An install that relied on the old built-in rules keeps its behaviour only once those rules are in its settings. See README → *Filing and naming to your own vault*.
@@ -25,7 +31,6 @@ All notable changes to CXNotes will be documented in this file.
 - 2026-09-25: **The silence trim no longer moves the start of a track.** `trimSilence` cut leading *and* trailing silence and recorded one total, so a trimmed track lost its clock (the 09-25 mic track: 43.4 s off the head, 59.5 s off the tail, recorded as 102.9 s). It now trims the tail only and records `edge: 'trailing'`.
 
 ### Added
-- 2026-10-01: **Launch on startup**, enabled by default for the installed macOS app. CXNotes registers as a native login item and opens in the menu bar after sign-in. Settings → General offers an on/off switch, reports pending macOS approval, and reflects changes made in System Settings. Development builds never register Electron itself.
 - 2026-09-25: **A durable log file** at `~/Library/Logs/CXNotes/cxnotes.log` (5 MB, three rotations): every main-process console line, timestamped, plus a named trigger for every recording start (`manual`, `meeting-banner-confirm`, `calendar-upcoming`) and a named reason for every stop (`tray-menu`, `menubar-panel`, `settings-window`, `silence-auto-stop`, `silence-prompt-stop-now`, `capture-check-dialog`, `app-quit`), the silence prompt and its answer, and every user deletion. Whisper's stdout echo (transcript text) is kept out of the file.
 
 ### Fixed (earlier)
