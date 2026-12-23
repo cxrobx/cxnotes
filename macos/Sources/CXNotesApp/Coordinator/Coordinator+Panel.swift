@@ -51,6 +51,10 @@ extension Coordinator {
     public func trayTitle(durationMs: Double?) -> String {
         guard let durationMs else { return "" }
         let elapsed = TrayMenu.formatDuration(durationMs)
+        // About to stop beats everything else the title could say.
+        if let deadline = autoStopDeadline {
+            return "🔇 Stopping in \(max(0, Int(((deadline - scheduler.nowMs()) / 1000).rounded(.up))))s"
+        }
         // A dead capture REPLACES the title. The level blocks were already
         // there during all three lost meetings and nobody noticed — a bar at
         // zero looks like a quiet moment; text that says what is wrong cannot.

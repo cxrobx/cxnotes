@@ -306,16 +306,23 @@ public final class AppKitUI: NSObject, AppUI {
 
     public var isSilencePromptOpen: Bool { silence?.isVisible ?? false }
 
-    public func showSilencePrompt(minutes: Int, graceSeconds: Int) {
+    public func showSilencePrompt(_ reason: AutoStopReason, graceSeconds: Int) {
         silence?.close()
-        silence = floating(NSSize(width: 380, height: 92)) {
-            SilencePromptView(minutes: minutes, graceSeconds: graceSeconds, alphas: alphas,
+        let p = floating(NSSize(width: 480, height: 150)) {
+            SilencePromptView(reason: reason, graceSeconds: graceSeconds, alphas: alphas,
                               keep: { [weak self] in self?.coordinator?.silenceKeepRecording() },
                               stopNow: { [weak self] in
                                   guard let c = self?.coordinator else { return }
                                   Task { @MainActor in await c.silenceStopNow() }
                               })
         }
+        // The one prompt that acts on its own: the middle of the screen, not the
+        // corner the notifications use, with a chime for someone looking away.
+        if let work = NSScreen.main?.visibleFrame {
+            p.setFrameOrigin(NSPoint(x: work.midX - p.frame.width / 2, y: work.maxY - p.frame.height - 24))
+        }
+        silence = p
+        NSSound(named: "Glass")?.play()
     }
 
     public func closeSilencePrompt() { silence?.close(); silence = nil }

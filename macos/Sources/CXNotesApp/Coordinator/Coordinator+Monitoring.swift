@@ -19,6 +19,8 @@ extension Coordinator {
         // Per-track growth state, reset per session (and per TRACK whenever a
         // track is repointed — see `retargetSystemTrack`).
         trackGrowth = [:]
+        speechGate = SpeechGate()
+        longRecordingAskAtMs = Self.longRecordingMs
 
         // Is the audio actually audio? Every other check measures growth, and a
         // zero-filled WAV grows exactly like speech (gotcha #16). Only dual-track
@@ -47,13 +49,15 @@ extension Coordinator {
     func armSilenceWatcher(isDual: Bool, minutes: Int) {
         silenceWatcher = SilenceWatcher(
             requiredSilenceMs: Double(minutes) * 60000, mode: isDual ? .dual : .system,
+            resumeGuardMs: Self.promptChimeMs,
             onTrigger: { [weak self] in
                 // The watcher fires from inside `handleLevels`, already on main.
                 MainActor.assumeIsolated { self?.showSilencePrompt() }
             },
             onResume: { [weak self] in
-                MainActor.assumeIsolated { self?.closeSilencePrompt(cancelTimer: true, resetWatcher: true) }
-            })
+                MainActor.assumeIsolated { self?.speechResumed() }
+            },
+            now: { [scheduler] in MainActor.assumeIsolated { scheduler.nowMs() } })
     }
 
     /// One level-monitor poll (the JS LevelMonitor callback body).
@@ -81,9 +85,30 @@ extension Coordinator {
                                                    readSize: { FS.size($0) })
             // A single stalled track no longer poisons the decision — silence
             // is judged over the live tracks only (invariant #10).
-            silenceWatcher?.update(levels: levels, trackHealth: latestTrackHealth)
+            if let watcher = silenceWatcher {
+                checkForSpeech(levels, paths: monitor.trackPaths)
+                watcher.update(levels: speechGate.levels(levels), trackHealth: latestTrackHealth)
+            }
+            if let active = liveRecorder, isRecordingActive() { checkLongRecording(durationMs: active.durationMs()) }
         }
         pushPanelState(throttle: true)
+    }
+
+    /// Every few seconds, ask whether the sound on a loud track is a voice
+    /// (off the main thread). An answer about a file the track has since left,
+    /// or about an earlier recording, is dropped.
+    func checkForSpeech(_ levels: [String: Double], paths: [String: String]) {
+        for track in speechGate.poll(levels: levels, now: scheduler.nowMs()) {
+            guard let path = paths[track] else { speechGate.record(track, confidence: nil); continue }
+            let generation = recordingGeneration
+            let detect = env.speechConfidence
+            Task { @MainActor [weak self] in
+                let confidence = await detect(path)
+                guard let self, self.recordingGeneration == generation, self.levelMonitor != nil else { return }
+                let current = self.levelMonitor?.trackPaths[track] == path
+                self.speechGate.record(track, confidence: current ? confidence : nil)
+            }
+        }
     }
 
     func stopLevelMonitor() {
@@ -114,6 +139,7 @@ extension Coordinator {
         levelMonitor?.retargetTrack("system", file)
         trackGrowth.removeValue(forKey: "system")
         latestTrackHealth.removeValue(forKey: "system")
+        speechGate.forget("system")
         signalWatcher?.rearm(requiredDeadMs: SignalWatcher.defaultEscalationMs)
         systemSignalDead = false
         pushPanelState()
@@ -343,28 +369,54 @@ extension Coordinator {
         }
     }
 
-    // MARK: Silence prompt (invariant #10)
+    // MARK: Auto-stop prompt (invariant #10)
 
-    /// "No audio detected — still recording?" Fired by the SilenceWatcher.
-    /// Starts the AUTHORITATIVE grace timer; the prompt's countdown is cosmetic.
+    /// "Nobody has spoken — stopping soon." Fired by the SilenceWatcher.
     func showSilencePrompt() {
+        showAutoStopPrompt(.silence(minutes: SettingsSchema.clampSilenceMinutes(store.get("silenceAutoStopMinutes"))))
+    }
+
+    /// The backstop: whatever the silence watcher made of the audio (music left
+    /// on, a noisy room, a bug), a recording this long is asked about. Behind
+    /// the same switch as the silence prompt, and asked again after each "Keep".
+    func checkLongRecording(durationMs: Double) {
+        guard silenceWatcher != nil, durationMs >= longRecordingAskAtMs, autoStopPrompt == nil else { return }
+        showAutoStopPrompt(.longRecording(hours: max(1, Int((durationMs / 3_600_000).rounded(.down)))))
+    }
+
+    /// Show the prompt and start the AUTHORITATIVE grace timer; the prompt's own
+    /// countdown is cosmetic. Never stacks: whichever reason came first holds.
+    func showAutoStopPrompt(_ reason: AutoStopReason) {
         guard isRecordingActive() else { return }
-        guard !ui.isSilencePromptOpen else { return } // never stack prompts
-        let minutes = SettingsSchema.clampSilenceMinutes(store.get("silenceAutoStopMinutes"))
-        warn("[Silence] no audio for \(minutes) min — prompt shown; auto-stop in \(Int(Self.silenceGraceMs / 1000))s unless answered")
-        ui.showSilencePrompt(minutes: minutes, graceSeconds: Int(Self.silenceGraceMs / 1000))
+        guard !ui.isSilencePromptOpen else { return }
+        let grace = Int(Self.silenceGraceMs / 1000)
+        warn("[Silence] \(reason.logLine) — prompt shown; auto-stop in \(grace)s unless answered")
+        autoStopPrompt = reason
+        autoStopDeadline = scheduler.nowMs() + Self.silenceGraceMs
+        ui.showSilencePrompt(reason, graceSeconds: grace)
         silenceGraceTimer?.cancel()
         // The stopRecording() in-flight guard covers the race with a click.
         silenceGraceTimer = scheduler.after(ms: Self.silenceGraceMs) { [weak self] in
             guard let self else { return }
             self.silenceGraceTimer = nil
-            self.warn("[Silence] no answer to the silence prompt in \(Int(Self.silenceGraceMs / 1000))s — auto-stopping")
-            Task { @MainActor in _ = await self.stopRecording("silence-auto-stop") }
+            self.warn("[Silence] no answer to the prompt in \(grace)s — auto-stopping")
+            Task { @MainActor in
+                let r = await self.stopRecording(reason.stopReason)
+                // Nobody was there to see it stop, so say so afterwards.
+                if r.success { self.showNotification("Recording stopped and saved", reason.stoppedBecause) }
+            }
         }
         pushPanelState()
     }
 
-    /// The single dismissal path for the silence prompt.
+    /// Someone spoke while the prompt was up. That answers "is anyone there?",
+    /// but not "should a recording this long go on?", which only a click does.
+    func speechResumed() {
+        if case .longRecording = autoStopPrompt { return }
+        closeSilencePrompt(cancelTimer: true, resetWatcher: true)
+    }
+
+    /// The single dismissal path for the prompt.
     func closeSilencePrompt(cancelTimer: Bool = false, resetWatcher: Bool = false) {
         if cancelTimer {
             silenceGraceTimer?.cancel()
@@ -376,12 +428,17 @@ extension Coordinator {
             silenceGraceTimer?.cancel()
             silenceGraceTimer = nil
         }
+        autoStopPrompt = nil
+        autoStopDeadline = nil
         if resetWatcher { silenceWatcher?.reset() }
     }
 
-    /// `silence:keepRecording` — ✕ and "Keep recording" share this.
+    /// `silence:keepRecording` — the prompt's "Keep recording".
     public func silenceKeepRecording() {
         log("[Silence] user chose to keep recording")
+        if case .longRecording = autoStopPrompt, let ms = liveRecorder?.durationMs() {
+            longRecordingAskAtMs = ms + Self.longRecordingMs
+        }
         closeSilencePrompt(cancelTimer: true, resetWatcher: true)
     }
 

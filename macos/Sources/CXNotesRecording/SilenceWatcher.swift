@@ -18,8 +18,14 @@ import Foundation
 // Per-track health: `readLevel` returns 0 on a missing, empty or unreadable
 // file — indistinguishable from genuine silence. So the caller classifies each
 // track's growth per poll:
-//   - live    — the file grew this poll. Counts toward the silence test.
-//   - unknown — not grown, but for less than `stallMs`. Transient; the whole
+//   - live    — the file grew this poll, or within the last `flushGapMs`.
+//               Counts toward the silence test. The allowance matters: sox
+//               writes the mic in 8192-byte blocks (256 ms) and the poll is
+//               150 ms, so about two polls in five see no growth in a healthy
+//               track. Calling those `unknown` restarted the streak several
+//               times a second and the prompt could never fire (a 27-hour
+//               recording, 2026-12-23).
+//   - unknown — not grown for longer than that, but less than `stallMs`; the whole
 //               poll is treated as unknown so a momentary stall cannot
 //               masquerade as a finished meeting.
 //   - ended   — not grown for >= `stallMs` (the capture is dead). Excluded
@@ -52,12 +58,15 @@ public struct TrackGrowth: Equatable, Sendable {
 public enum SilenceDefaults {
     public static let thresholdLevel = 0.12
     public static let stallTimeoutMs: Double = 120000
+    /// The longest a healthy track goes between writes, with room for a busy Mac.
+    public static let flushGapMs: Double = 3000
     public static let wavHeaderBytes: Int64 = 44
 }
 
 /// Classify one track's growth between polls. Pure: takes the size as a number
 /// (nil = unreadable), never a path. Persist the result as the next `prev`.
-public func classifyTrackGrowth(_ prev: TrackGrowth?, size: Int64?, now: Double, stallMs: Double) -> TrackGrowth {
+public func classifyTrackGrowth(_ prev: TrackGrowth?, size: Int64?, now: Double, stallMs: Double,
+                                flushGapMs: Double = SilenceDefaults.flushGapMs) -> TrackGrowth {
     let header = SilenceDefaults.wavHeaderBytes
     // First sight: seed the growth clock. Never 'ended' on the first poll.
     guard let prev else {
@@ -68,7 +77,11 @@ public func classifyTrackGrowth(_ prev: TrackGrowth?, size: Int64?, now: Double,
         return TrackGrowth(status: .live, lastSize: size, lastGrowthAt: now)
     }
     // No growth (including unreadable or a shrink): keep the prior size/clock.
-    let status: TrackHealth = now - prev.lastGrowthAt >= stallMs ? .ended : .unknown
+    let still = now - prev.lastGrowthAt
+    // Between two writes of a healthy track. Only an unchanged size qualifies:
+    // an unreadable or shrunken file is never a flush gap.
+    let betweenWrites = prev.status == .live && size == prev.lastSize && still < min(flushGapMs, stallMs)
+    let status: TrackHealth = still >= stallMs ? .ended : betweenWrites ? .live : .unknown
     return TrackGrowth(status: status, lastSize: prev.lastSize, lastGrowthAt: prev.lastGrowthAt)
 }
 
@@ -76,10 +89,12 @@ public func classifyTrackGrowth(_ prev: TrackGrowth?, size: Int64?, now: Double,
 /// per-poll body the app shell runs (`startLevelMonitor()`), kept here and
 /// shared so production and tests cannot drift. Mutates `trackGrowth`.
 public func computeTrackHealth(tracks: [String: String], trackGrowth: inout [String: TrackGrowth], now: Double,
-                               stallMs: Double, readSize: (String) -> Int64?) -> [String: TrackHealth] {
+                               stallMs: Double, flushGapMs: Double = SilenceDefaults.flushGapMs,
+                               readSize: (String) -> Int64?) -> [String: TrackHealth] {
     var health: [String: TrackHealth] = [:]
     for (name, path) in tracks {
-        let state = classifyTrackGrowth(trackGrowth[name], size: readSize(path), now: now, stallMs: stallMs)
+        let state = classifyTrackGrowth(trackGrowth[name], size: readSize(path), now: now, stallMs: stallMs,
+                                        flushGapMs: flushGapMs)
         trackGrowth[name] = state
         health[name] = state.status
     }
@@ -92,6 +107,8 @@ public final class SilenceWatcher: @unchecked Sendable {
     public let requiredSilenceMs: Double
     public let mode: RecordingMode
     public let thresholdLevel: Double
+    /// Sound this soon after the prompt is the prompt's own chime, not a voice.
+    public let resumeGuardMs: Double
     let onTrigger: () -> Void
     let onResume: () -> Void
     let now: () -> Double
@@ -100,14 +117,16 @@ public final class SilenceWatcher: @unchecked Sendable {
     /// prompted — onTrigger fired, prompt up, grace timer running.
     public private(set) var state: State = .active
     private(set) var streakStart: Double?
+    private var promptedAt: Double = 0
 
     public init(requiredSilenceMs: Double, mode: RecordingMode = .dual,
-                thresholdLevel: Double = SilenceDefaults.thresholdLevel,
+                thresholdLevel: Double = SilenceDefaults.thresholdLevel, resumeGuardMs: Double = 0,
                 onTrigger: @escaping () -> Void = {}, onResume: @escaping () -> Void = {},
                 now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 }) {
         self.requiredSilenceMs = requiredSilenceMs
         self.mode = mode
         self.thresholdLevel = thresholdLevel
+        self.resumeGuardMs = resumeGuardMs
         self.onTrigger = onTrigger
         self.onResume = onResume
         self.now = now
@@ -132,7 +151,7 @@ public final class SilenceWatcher: @unchecked Sendable {
         let silent = live.isEmpty ? true : live.allSatisfy { (levels[$0] ?? 0) < thresholdLevel }
 
         if state == .prompted {
-            if !silent {
+            if !silent && t - promptedAt >= resumeGuardMs {
                 onResume()
                 reset()
             }
@@ -142,6 +161,7 @@ public final class SilenceWatcher: @unchecked Sendable {
         guard let start = streakStart else { streakStart = t; return }
         if t - start >= requiredSilenceMs {
             state = .prompted
+            promptedAt = t
             onTrigger()
         }
     }

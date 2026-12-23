@@ -8,6 +8,7 @@ import CXNotesRecording
 @MainActor
 final class ProbeAndSilenceTests: XCTestCase {
     var h: Harness!
+    var fileMs = 0.0
     override func setUp() async throws { h = Harness() }
     override func tearDown() async throws { h.cleanup() }
 
@@ -149,6 +150,100 @@ final class ProbeAndSilenceTests: XCTestCase {
         h.scheduler.advance(120_000)
         await drainMainQueue()
         XCTAssertEqual(h.dual?.stopCalls, 1)
+    }
+
+    /// Poll the coordinator as the level monitor does, over files that grow the
+    /// way the real ones do (the mic in 8192-byte blocks).
+    func poll(seconds: Double, mic: Double = 0, system: Double = 0) async throws {
+        let sys = try XCTUnwrap(h.dual?.systemCaptureFile), micFile = try XCTUnwrap(h.dual?.micFile)
+        for path in [sys, micFile] where !FS.exists(path) { FileManager.default.createFile(atPath: path, contents: Data(count: 44)) }
+        func resize(_ path: String, _ size: Int) { truncate(path, off_t(size)) }
+        for _ in 0..<Int(seconds * 1000 / 150) {
+            h.scheduler.advance(150)
+            fileMs += 150
+            resize(sys, 44 + Int(32 * fileMs))
+            resize(micFile, 44 + Int(32 * fileMs) / 8192 * 8192)
+            h.coordinator.handleLevels(["system": system, "mic": mic], ["system": 5, "mic": 5])
+            await Task.yield(); await Task.yield()
+        }
+        await drainMainQueue()
+    }
+
+    func testAnAbandonedRecordingStopsByItself() async throws {
+        await h.startRecording()
+        try await poll(seconds: 295)
+        XCTAssertFalse(h.ui.silencePromptOpen)
+        try await poll(seconds: 10)
+        XCTAssertEqual(h.ui.silenceReason, .silence(minutes: 5))
+        XCTAssertTrue(h.coordinator.trayTitle(durationMs: 1).hasPrefix("🔇 Stopping in "))
+        try await poll(seconds: 60)
+        XCTAssertEqual(h.dual?.stopCalls, 1)
+        XCTAssertEqual(h.ui.notifications.last?.title, "Recording stopped and saved")
+        XCTAssertEqual(h.coordinator.trayTitle(durationMs: nil), "")
+    }
+
+    func testTypingAfterTheMeetingDoesNotKeepItGoing() async throws {
+        h.speech.value = 0.01
+        await h.startRecording()
+        try await poll(seconds: 315, mic: 0.5)
+        XCTAssertTrue(h.ui.silencePromptOpen)
+        try await poll(seconds: 60, mic: 0.5)
+        XCTAssertEqual(h.dual?.stopCalls, 1)
+    }
+
+    func testEitherSideSpeakingKeepsItGoing() async throws {
+        h.speech.value = 0.99
+        await h.startRecording()
+        try await poll(seconds: 400, system: 0.5)
+        XCTAssertEqual(h.ui.silenceShows, 0)
+    }
+
+    func testSpeakingAgainCancelsTheSilencePrompt() async throws {
+        h.speech.value = 0.99
+        await h.startRecording()
+        try await poll(seconds: 305)
+        XCTAssertTrue(h.ui.silencePromptOpen)
+        try await poll(seconds: 12, mic: 0.5)
+        XCTAssertFalse(h.ui.silencePromptOpen)
+        try await poll(seconds: 90)
+        XCTAssertEqual(h.dual?.stopCalls, 0)
+    }
+
+    func testAThreeHourRecordingIsAskedAboutEvenWhileSomeoneSpeaks() async throws {
+        h.speech.value = 0.99
+        await h.startRecording()
+        h.dual?.duration = 3 * 3_600_000 - 1
+        try await poll(seconds: 10, system: 0.5)
+        XCTAssertEqual(h.ui.silenceShows, 0)
+        h.dual?.duration = 3 * 3_600_000
+        try await poll(seconds: 30, system: 0.5)
+        XCTAssertEqual(h.ui.silenceReason, .longRecording(hours: 3))
+        XCTAssertTrue(h.ui.silencePromptOpen, "speech does not answer this one")
+        try await poll(seconds: 40, system: 0.5)
+        XCTAssertEqual(h.dual?.stopCalls, 1)
+    }
+
+    func testKeepingALongRecordingAsksAgainThreeHoursLater() async throws {
+        h.speech.value = 0.99
+        await h.startRecording()
+        h.dual?.duration = 3 * 3_600_000
+        try await poll(seconds: 1, system: 0.5)
+        h.coordinator.silenceKeepRecording()
+        h.dual?.duration = 6 * 3_600_000 - 1
+        try await poll(seconds: 90, system: 0.5)
+        XCTAssertEqual(h.ui.silenceShows, 1)
+        XCTAssertEqual(h.dual?.stopCalls, 0)
+        h.dual?.duration = 6 * 3_600_000
+        try await poll(seconds: 1, system: 0.5)
+        XCTAssertEqual(h.ui.silenceReason, .longRecording(hours: 6))
+    }
+
+    func testTheSwitchTurnsTheBackstopOffToo() async throws {
+        h.store.set("silenceAutoStopEnabled", false)
+        await h.startRecording()
+        h.dual?.duration = 4 * 3_600_000
+        try await poll(seconds: 400)
+        XCTAssertEqual(h.ui.silenceShows, 0)
     }
 
     func testDisablingSilenceMidRecordingTearsTheWatcherDown() async throws {

@@ -67,6 +67,7 @@ final class FakeUI: AppUI {
     var preRecordOpen = false
     var silencePromptOpen = false
     var silenceShows = 0
+    var silenceReason: AutoStopReason?
     var filingPrompts: [(String, [FilingCandidate])] = []
     var filingOpen = false
     var openedURLs: [String] = []
@@ -97,7 +98,7 @@ final class FakeUI: AppUI {
     func showPreRecord(_ draft: MeetingContextDraft) { preRecordDrafts.append(draft); preRecordOpen = true }
     func closePreRecord() { preRecordOpen = false }
     var isPreRecordOpen: Bool { preRecordOpen }
-    func showSilencePrompt(minutes: Int, graceSeconds: Int) { silencePromptOpen = true; silenceShows += 1 }
+    func showSilencePrompt(_ reason: AutoStopReason, graceSeconds: Int) { silencePromptOpen = true; silenceShows += 1; silenceReason = reason }
     func closeSilencePrompt() { silencePromptOpen = false }
     var isSilencePromptOpen: Bool { silencePromptOpen }
     func showFilingPrompt(noteTitle: String, candidates: [FilingCandidate]) { filingPrompts.append((noteTitle, candidates)); filingOpen = true }
@@ -158,6 +159,7 @@ final class FakeRecorder: RecorderHandle {
     /// When set, `start()` waits on it — holds the awaited start open.
     var startGate: AsyncGate?
     var stopDelayNs: UInt64 = 0
+    var duration: Double = 61_000
     /// When set, `stop()` waits on it AFTER flipping `isRecording` — holds the
     /// stop drain open with the recorder already reporting "not recording",
     /// the worst case for anything that only checks `isRecording`.
@@ -211,7 +213,7 @@ final class FakeRecorder: RecorderHandle {
         return restartResult
     }
 
-    func durationMs() -> Double { 61_000 }
+    func durationMs() -> Double { duration }
     func trackStatuses() -> [String: String] { ["system": "recording", "mic": "recording"] }
     func markSystemSilent() { silentMarks += 1 }
     func cleanup() { isRecording = false }
@@ -267,6 +269,8 @@ final class Harness {
     var exportThrowsForSubdirectory = false
     var providers: [String: Bool] = ["codex": false, "claude": false, "ollama": false]
     var processedSessions = 0
+    /// What the speech check answers (nil = could not tell).
+    let speech = LockedValue<Double?>(nil)
     var isPackagedInstall = true
     /// Holds the NEXT default-microphone probe open (one shot) until released.
     let micProbeHold = ProbeHold()
@@ -328,7 +332,7 @@ final class Harness {
             pmsetAssertions: { [probeThreads] in probeThreads.append(Thread.isMainThread); return nil },
             companionProvider: { nil },
             findParakeetRunner: { [parakeetRunnerPath] in parakeetRunnerPath.value })
-        return AppEnvironment(
+        var env = AppEnvironment(
             store: store, ui: ui, scheduler: scheduler, services: services, host: host, paths: AppPaths(home: root),
             isPackaged: true, resourcesPath: join(root, "Resources"), repoDir: nil, version: "test",
             makeRecorder: { [unowned self] config, isDual in
@@ -360,6 +364,8 @@ final class Harness {
             runCommand: { _, _ in ProcessResultLite(exitCode: 0) },
             drainProcesses: { (0, 0) },
             quit: {})
+        env.speechConfidence = { [speech] _ in speech.value }
+        return env
     }
 
     /// Start a recording through the real start path (fake recorder).

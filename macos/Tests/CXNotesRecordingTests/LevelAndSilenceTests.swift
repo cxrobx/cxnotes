@@ -232,7 +232,10 @@ final class SilenceWatcherTests: XCTestCase {
         XCTAssertEqual(classifyTrackGrowth(TrackGrowth(status: .live, lastSize: 100, lastGrowthAt: 0), size: 200, now: 50, stallMs: STALL),
                        TrackGrowth(status: .live, lastSize: 200, lastGrowthAt: 50))
         let prev = TrackGrowth(status: .live, lastSize: 200, lastGrowthAt: 0)
+        // Unchanged for less than the flush gap is a healthy track between writes.
         XCTAssertEqual(classifyTrackGrowth(prev, size: 200, now: 1000, stallMs: STALL),
+                       TrackGrowth(status: .live, lastSize: 200, lastGrowthAt: 0))
+        XCTAssertEqual(classifyTrackGrowth(prev, size: 200, now: SilenceDefaults.flushGapMs, stallMs: STALL),
                        TrackGrowth(status: .unknown, lastSize: 200, lastGrowthAt: 0))
         XCTAssertEqual(classifyTrackGrowth(prev, size: 200, now: STALL, stallMs: STALL).status, .ended)
         XCTAssertEqual(classifyTrackGrowth(prev, size: 200, now: STALL - 1, stallMs: STALL).status, .unknown)
@@ -256,6 +259,9 @@ final class SilenceWatcherTests: XCTestCase {
         XCTAssertEqual(growth["system"]?.lastGrowthAt, 0); XCTAssertEqual(growth["mic"]?.lastSize, 1000)
         sizes["/mic"] = 2000
         h = computeTrackHealth(tracks: tracks, trackGrowth: &growth, now: 1000, stallMs: STALL, readSize: { sizes[$0] })
+        XCTAssertEqual(h, ["system": .live, "mic": .live], "one second without a write is a flush gap")
+        sizes["/mic"] = 2500
+        h = computeTrackHealth(tracks: tracks, trackGrowth: &growth, now: 5000, stallMs: STALL, readSize: { sizes[$0] })
         XCTAssertEqual(h, ["system": .unknown, "mic": .live])
         sizes["/mic"] = 3000
         h = computeTrackHealth(tracks: tracks, trackGrowth: &growth, now: STALL, stallMs: STALL, readSize: { sizes[$0] })
@@ -307,7 +313,7 @@ final class SilenceWatcherTests: XCTestCase {
             let fh = FileHandle(forWritingAtPath: tracks[name]!)!; fh.seekToEndOfFile(); fh.write(Data(count: 3200)); try? fh.close()
         }
         func poll(_ levels: [String: Double]) {
-            let health = computeTrackHealth(tracks: tracks, trackGrowth: &growth, now: h.t, stallMs: stallMs, readSize: statSize)
+            let health = computeTrackHealth(tracks: tracks, trackGrowth: &growth, now: h.t, stallMs: stallMs, flushGapMs: 0, readSize: statSize)
             h.w.update(levels: levels, trackHealth: health)
         }
     }
@@ -353,5 +359,53 @@ final class SilenceWatcherTests: XCTestCase {
         r.h.t = 1000; r.poll(["system": 0.5, "mic": 0.5])
         r.h.t = 1500; r.poll(["system": 0.5, "mic": 0.5]); XCTAssertEqual(r.h.triggers.count, 0)
         r.h.t = 2000; r.poll(["system": 0.5, "mic": 0.5]); XCTAssertEqual(r.h.triggers.count, 1)
+    }
+
+    // --- the real write timing (the 27-hour recording, 2026-12-23) ---
+
+    /// Drive the watcher as the app does: a 150 ms poll over a mic file that
+    /// sox flushes in 8192-byte blocks (256 ms at 16 kHz 16-bit mono), so about
+    /// two polls in five see no growth. Every earlier test grew both files on
+    /// every poll, which is why none of them saw the streak restart for ever.
+    func triggersWithRealWrites(minutes: Double, requiredMinutes: Double = 5, stallMicAtMs: Double? = nil) -> [Double] {
+        let h = H(required: requiredMinutes * 60_000)
+        var growth: [String: TrackGrowth] = [:]
+        var t = 0.0
+        while t <= minutes * 60_000 {
+            h.t = t
+            let micT = min(t, stallMicAtMs ?? .infinity)
+            let sizes: [String: Int64] = ["/system": 44 + Int64(32 * t),
+                                          "/mic": 44 + Int64(32 * micT) / 8192 * 8192]
+            let health = computeTrackHealth(tracks: ["system": "/system", "mic": "/mic"], trackGrowth: &growth, now: t,
+                                            stallMs: STALL, readSize: { sizes[$0] })
+            h.w.update(levels: SILENT, trackHealth: health)
+            t += 150
+        }
+        return h.triggers
+    }
+
+    func testRealWriteTimingTriggersAtFiveMinutes() throws {
+        let fired = triggersWithRealWrites(minutes: 10)
+        XCTAssertEqual(fired.count, 1)
+        XCTAssertEqual(try XCTUnwrap(fired.first), 300_000, accuracy: 2_000)
+    }
+
+    func testTheChimeDoesNotAnswerThePrompt() {
+        var t = 0.0, resumes = 0
+        let w = SilenceWatcher(requiredSilenceMs: 1000, resumeGuardMs: 3000, onResume: { resumes += 1 }, now: { t })
+        w.update(levels: SILENT, trackHealth: BOTH)
+        t = 1000; w.update(levels: SILENT, trackHealth: BOTH)
+        XCTAssertEqual(w.state, .prompted)
+        t = 2500; w.update(levels: ["system": 0, "mic": 0.6], trackHealth: BOTH)
+        XCTAssertEqual(resumes, 0)
+        t = 4000; w.update(levels: ["system": 0, "mic": 0.6], trackHealth: BOTH)
+        XCTAssertEqual(resumes, 1)
+    }
+
+    func testAMicThatReallyStallsStillPausesTheCount() {
+        // Stalled at 4 min: past the flush gap it is unknown, then ended after
+        // 120 s, and only then does the count start again.
+        XCTAssertEqual(triggersWithRealWrites(minutes: 10.5, stallMicAtMs: 240_000).count, 0)
+        XCTAssertEqual(triggersWithRealWrites(minutes: 11.5, stallMicAtMs: 240_000).count, 1)
     }
 }

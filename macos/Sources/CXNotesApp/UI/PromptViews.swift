@@ -110,48 +110,100 @@ public struct PreRecordView: View {
     }
 }
 
-// MARK: Silence prompt
+// MARK: Auto-stop prompt
+
+/// Why CXNotes is about to stop a recording by itself.
+public enum AutoStopReason: Equatable {
+    case silence(minutes: Int)
+    case longRecording(hours: Int)
+
+    static func plural(_ n: Int, _ unit: String) -> String { "\(n) \(unit)\(n == 1 ? "" : "s")" }
+
+    var headline: String {
+        switch self {
+        case .silence(let m): return "Nobody has spoken for \(Self.plural(m, "minute"))"
+        case .longRecording(let h): return "Still recording after \(Self.plural(h, "hour"))"
+        }
+    }
+    var stoppedBecause: String {
+        switch self {
+        case .silence(let m): return "Nobody spoke for \(Self.plural(m, "minute")) and the prompt was not answered."
+        case .longRecording(let h): return "It had run for \(Self.plural(h, "hour")) and the prompt was not answered."
+        }
+    }
+    var logLine: String {
+        switch self {
+        case .silence(let m): return "no speech on either side for \(m) min"
+        case .longRecording(let h): return "recording has run for \(h) h"
+        }
+    }
+    /// The `stopRecording(reason)` name in the log.
+    var stopReason: String {
+        switch self {
+        case .silence: return "silence-auto-stop"
+        case .longRecording: return "long-recording-auto-stop"
+        }
+    }
+}
 
 /// The countdown is DISPLAY-only: the coordinator owns the authoritative grace
 /// timer and the stop, so there is no drift-induced double stop (invariant #9).
+/// Neither button takes Return: a stray key must not end a live meeting.
 public struct SilencePromptView: View {
-    let minutes: Int
+    let reason: AutoStopReason
     let graceSeconds: Int
     let alphas: GlassAlphas
     let keep: () -> Void
     let stopNow: () -> Void
     @State private var remaining: Int
 
-    public init(minutes: Int, graceSeconds: Int, alphas: GlassAlphas, keep: @escaping () -> Void, stopNow: @escaping () -> Void) {
-        self.minutes = minutes; self.graceSeconds = graceSeconds; self.alphas = alphas
+    public init(reason: AutoStopReason, graceSeconds: Int, alphas: GlassAlphas, keep: @escaping () -> Void, stopNow: @escaping () -> Void) {
+        self.reason = reason; self.graceSeconds = graceSeconds; self.alphas = alphas
         self.keep = keep; self.stopNow = stopNow
         _remaining = State(initialValue: graceSeconds)
     }
 
     public var body: some View {
-        HStack(spacing: 10) {
-            Text("🔇").font(.system(size: 20))
-            VStack(alignment: .leading, spacing: 2) {
-                Text("No audio detected").font(.system(size: 12, weight: .semibold))
-                Text(remaining > 0 ? "Still recording? Auto-stops in \(remaining)s" : "Stopping…")
-                    .font(.system(size: 11)).foregroundColor(Palette.textSecondary)
-                Text("Silent for \(minutes) min").font(.system(size: 10)).foregroundColor(Palette.textSecondary)
+        HStack(alignment: .center, spacing: 18) {
+            ZStack {
+                Circle().stroke(Palette.surfaceChrome, lineWidth: 6)
+                Circle().trim(from: 0, to: CGFloat(remaining) / CGFloat(max(1, graceSeconds)))
+                    .stroke(Palette.record, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(remaining)").font(.system(size: 28, weight: .bold)).monospacedDigit()
             }
-            Spacer()
-            VStack(spacing: 4) {
-                Button("Keep recording", action: keep).keyboardShortcut(.defaultAction).controlSize(.small)
-                Button("Stop & save", action: stopNow).controlSize(.small)
+            .frame(width: 76, height: 76)
+            .accessibilityLabel("Stops in \(remaining) seconds")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(reason.headline).font(.system(size: 18, weight: .semibold))
+                Text(remaining > 0 ? "CXNotes will stop and save this recording in \(remaining)s." : "Stopping…")
+                    .font(.system(size: 13)).foregroundColor(Palette.textSecondary).monospacedDigit()
+                HStack(spacing: 10) {
+                    button("Stop & save now", fill: Palette.record, action: stopNow)
+                    button("Keep recording", fill: Palette.surfaceChrome, action: keep)
+                }
+                .padding(.top, 8)
             }
-            // ✕ is explicitly "Keep recording" — never a no-op that leaves the timer armed.
-            Button(action: keep) { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Keep recording")
+            Spacer(minLength: 0)
         }
-        .padding(12)
-        .frame(width: 380)
+        .padding(20)
+        .frame(width: 480)
         .foregroundColor(Palette.textPrimary)
-        .background(Palette.surfacePane.opacity(alphas.pane))
+        .background(Palette.surfacePane.opacity(max(alphas.pane, 0.9)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.record, lineWidth: 2))
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             if remaining > 0 { remaining -= 1 }
         }
+    }
+
+    private func button(_ title: String, fill: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 7).fill(fill))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

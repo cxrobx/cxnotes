@@ -33,6 +33,9 @@ public struct AppEnvironment {
     /// Ask macOS for System Audio Recording now, outside a meeting (invariant
     /// #26): the first-ever tap blocks about a minute on the prompt.
     public var requestCallAudioAccess: () -> Void = {}
+    /// How sure we are (0…1) that someone is speaking at the end of this WAV;
+    /// nil = could not tell, and the silence watcher judges by level alone.
+    public var speechConfidence: @Sendable (String) async -> Double? = { _ in nil }
 
     public init(store: SettingsStore, ui: AppUI, scheduler: AppScheduler, services: ProcessingServices, host: HostProbes,
                 paths: AppPaths, isPackaged: Bool, resourcesPath: String, repoDir: String?, version: String,
@@ -174,6 +177,9 @@ extension AppEnvironment {
                 return (r.termed, r.killed)
             },
             quit: { AppTerminator.requestQuit() })
+        env.speechConfidence = { path in
+            await Task.detached(priority: .utility) { SpeechDetector.confidence(inTailOf: path) }.value
+        }
         env.requestCallAudioAccess = {
             guard helpers.isAvailable(.callTap) else {
                 cxlog.warn("Call audio: call taps unavailable — cannot request System Audio Recording")

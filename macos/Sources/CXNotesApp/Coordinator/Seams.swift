@@ -270,7 +270,7 @@ public protocol AppUI: AnyObject {
     func showPreRecord(_ draft: MeetingContextDraft)
     func closePreRecord()
     var isPreRecordOpen: Bool { get }
-    func showSilencePrompt(minutes: Int, graceSeconds: Int)
+    func showSilencePrompt(_ reason: AutoStopReason, graceSeconds: Int)
     func closeSilencePrompt()
     var isSilencePromptOpen: Bool { get }
     func showFilingPrompt(noteTitle: String, candidates: [FilingCandidate])

@@ -90,6 +90,12 @@ public final class Coordinator {
     var signalWatcher: SignalWatcher?
     var silenceWatcher: SilenceWatcher?
     var silenceGraceTimer: AppTimer?
+    /// Which prompt is up, and when its grace timer stops the recording.
+    var autoStopPrompt: AutoStopReason?
+    var autoStopDeadline: Double?
+    var speechGate = SpeechGate()
+    /// Recording length at which the backstop next asks.
+    var longRecordingAskAtMs = Coordinator.longRecordingMs
     var markerHotKeyHeld = false
     var processingState: JSONValue = .null
     var panelPushTimer: AppTimer?
@@ -135,6 +141,8 @@ public final class Coordinator {
     static let poisonedNoteMaxBytes: Int64 = 2048
     static let meetingBannerAutoHideMs: Double = 4 * 60 * 1000
     static let silenceGraceMs: Double = 60000
+    static let longRecordingMs: Double = 3 * 60 * 60 * 1000
+    static let promptChimeMs: Double = 3000
     static let filingPromptAutoHideMs: Double = 4 * 60 * 1000
     nonisolated static let captureStreamWaitMs: Double = 9000
     nonisolated static let captureStreamPollMs: Double = 200

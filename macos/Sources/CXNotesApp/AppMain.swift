@@ -146,7 +146,7 @@ final class HeadlessUI: AppUI {
     func showPreRecord(_ draft: MeetingContextDraft) {}
     func closePreRecord() {}
     var isPreRecordOpen: Bool { false }
-    func showSilencePrompt(minutes: Int, graceSeconds: Int) {}
+    func showSilencePrompt(_ reason: AutoStopReason, graceSeconds: Int) {}
     func closeSilencePrompt() {}
     var isSilencePromptOpen: Bool { false }
     func showFilingPrompt(noteTitle: String, candidates: [FilingCandidate]) {}

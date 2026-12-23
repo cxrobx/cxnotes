@@ -455,11 +455,11 @@ struct RecordingPane: View {
                       detail: "Shows a banner when Zoom, FaceTime, or Google Meet starts a call",
                       isOn: $model.meetingDetectionEnabled)
             ToggleRow(title: "Auto-stop on prolonged silence",
-                      detail: "Prompts when no one has spoken for a while, and auto-stops if ignored",
+                      detail: "Asks when no one has spoken for a while, or a recording reaches 3 hours, and stops a minute later unless you keep it going",
                       isOn: $model.silenceAutoStopEnabled)
             VStack(alignment: .leading, spacing: 8) {
                 FieldLabel("Silence before prompting (minutes)",
-                           "How long both sides must stay silent before the \"still recording?\" prompt appears (1–60)")
+                           "How long both sides must go without speaking before CXNotes asks and then stops (1–60)")
                 HStack {
                     InputField(placeholder: "5", text: $model.silenceAutoStopMinutes, width: 80)
                     Text("minutes").font(.system(size: 12)).foregroundColor(SettingsStyle.textMuted)

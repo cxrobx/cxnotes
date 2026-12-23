@@ -258,11 +258,11 @@ public struct MenubarPanelView: View {
     }
 
     private func watchLine(_ rec: PanelState.Recording) -> String {
+        if rec.silencePrompting { return "About to stop. Answer the prompt to keep recording" }
         switch rec.captureVerdict {
         case "probing": return "Checking system audio…"
         case "alive": return "System audio verified · transcribes on-device after you stop"
         default:
-            if rec.silencePrompting { return "Prolonged silence — waiting for your answer" }
             if rec.silenceEnabled { return "Auto-stops after \(rec.silenceMinutes) min of silence" }
             return "Transcribes on-device after you stop"
         }

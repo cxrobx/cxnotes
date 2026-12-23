@@ -4,6 +4,16 @@ All notable changes to CXNotes will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- 2026-12-23: **Auto-stop on silence works in real recordings.** It could never fire: sox writes the mic in 8192-byte blocks (256 ms) and the level poll is 150 ms, so about two polls in five saw no growth, read as `unknown` and restarted the silence count. The longest streak it ever counted was 0.15 s of the 5 minutes, and one forgotten recording ran for 27 hours. A track now stays `live` for 3 s between writes. The tests missed it because they grew both files on every poll; `testRealWriteTimingTriggersAtFiveMinutes` uses the real block size and poll interval.
+
+### Changed
+- 2026-12-23: **"Silence" now means nobody is speaking.** A track that is loud enough is also checked every 4 s with macOS's on-device sound classifier (`SpeechDetector`, SoundAnalysis), so typing, a fan or music after the meeting no longer holds the recording open. If the classifier cannot answer, the loudness test decides, as before.
+- 2026-12-23: **The auto-stop prompt is hard to miss.** It is larger, sits top centre with a countdown and a chime, leads with "Stop & save now", and the menu bar counts down too. After an auto-stop, a notification says why.
+
+### Added
+- 2026-12-23: **A 3-hour backstop.** However the audio is judged, a recording that reaches 3 hours asks whether to go on and stops 60 s later without an answer. "Keep recording" asks again 3 hours later. The auto-stop setting switches both off.
+
 ### Changed
 - 2026-11-30: **CXNotes is a native Swift app; Electron is gone.** `macos/` is a SwiftPM package (macOS 13+, AppKit `NSStatusItem` + `NSPanel`s, SwiftUI views) that ports every module function by function with its tests (748 XCTest cases): `CXNotesKit` (paths, settings, binary resolution, process registry, WAV, vault, providers, markers), `CXNotesCapture` (the four helper executables — ScreenCaptureKit audio, slide keyframes, the `avconferenced` call tap, EventKit — folded in-process with their exact arguments, output lines and exit codes, and still reachable as `CXNotes --sck-audio-capture --check`, `--sck-slide-capture --probe`, `--call-audio-tap --request-access`, `--calendar-helper …`), `CXNotesRecording`, `CXNotesProcessing`, `CXNotesFiling` and `CXNotesApp` (the coordinator that was `main.js`, the menu-bar panel, the four prompts and the settings window). Settings stay in the same electron-store `config.json`, read and written as-is, so `vaultProfile`, `vaultFilingRules` and everything else carry over untouched. `scripts/build-native-app.sh` builds and signs `macos/dist/CXNotes.app`; `scripts/build-and-install.sh` refuses to run mid-recording, installs it and checks dependencies under launchd's bare PATH. The MCP server stays Node and now queries the calendar through the installed app (`--calendar-helper`), so it rides the app's own Calendar grant. The Watch receiver stays Node, with the JS processing modules it imports. Trade-off: the helpers' process isolation is gone (each runs on its own streams and queues and reports rather than throws; `SubprocessCaptureHelpers` can restore isolation per helper). See `docs/architecture.md` → *JS → Swift map*.
 
