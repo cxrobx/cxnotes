@@ -5,6 +5,7 @@ All notable changes to CXNotes will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- 2026-12-24: **The menu bar panel says "Audio stays on this Mac"**, not "Everything". Cloud summaries send the transcript text to the provider you chose.
 - 2026-12-23: **The native app is on `main`.** `swift-native-port` is merged, so the Electron sources are gone from the default branch.
 - 2026-12-23: **Codex summaries default to `gpt-6.2-sol`** in the native app too, and a saved `gpt-5` choice moves to the current model for its tier.
 

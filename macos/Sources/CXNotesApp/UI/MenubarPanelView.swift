@@ -83,7 +83,7 @@ public struct MenubarPanelView: View {
     private var footer: some View {
         HStack(spacing: 6) {
             Image(systemName: "lock").font(.system(size: 10))
-            Text("Everything stays on this Mac").font(.system(size: 11))
+            Text("Audio stays on this Mac").font(.system(size: 11))
             Spacer()
             iconButton("folder", "Open recordings folder", model.actions.openRecordings)
             iconButton("doc.text", "Open vault", model.actions.openVault)
